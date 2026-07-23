@@ -11,7 +11,7 @@ import { UpdateModal, type UpdateModalInfo, type UpdateModalPhase } from './comp
 import { AgentDetailView } from './components/AgentDetailView'
 import { CreateCharacterModal } from './components/CreateCharacterModal'
 import { ClaudeStatsView } from './components/ClaudeStatsView'
-import { getStore, DEFAULT_CHAR, DEFAULT_CHAR_NAME, loadCharacters, loadOcConnections, saveOcConnections } from './lib/store'
+import { getStore, DEFAULT_CHAR, DEFAULT_CHAR_NAME, loadCharacters, loadOcConnections } from './lib/store'
 import type { AgentMetrics, OcConnection } from './lib/types'
 import { OnboardingModal } from './components/OnboardingModal'
 import { PetContextMenu, PomodoroOverlay } from './components/PetContextMenu'
@@ -1692,6 +1692,8 @@ export default function Mini() {
       await Promise.all(
         connections.map(async (conn) => {
           try {
+            const retryAfter = healthRetryAfterRef.current.get(conn.id) || 0
+            if (Date.now() < retryAfter) return
             const oc = connToOcParams(conn)
             if (!oc) return // skip incomplete remote connections
             const agents = (await invoke('get_agents', oc)) as AgentInfo[]
@@ -1760,8 +1762,9 @@ export default function Mini() {
 
   const prevHealthRef = useRef<Record<string, boolean>>({})
   const prevSessionHealthRef = useRef<Record<string, boolean>>({})
-  // Prevent concurrent pollHealth calls — if a remote SSH call takes > 1s,
-  // the 1s interval would stack requests, overwhelming the SSH socket and
+  const healthRetryAfterRef = useRef<Map<string, number>>(new Map())
+  // Prevent concurrent pollHealth calls — if a remote SSH call takes longer
+  // than the polling interval, requests would stack and overwhelm the SSH socket,
   // causing repeated "stale socket" failures.
   const pollHealthBusyRef = useRef(false)
   const pollHealth = useCallback(async () => {
@@ -1769,6 +1772,12 @@ export default function Mini() {
     pollHealthBusyRef.current = true
     try {
       const connections = await loadOcConnections()
+      const connectionIds = new Set(connections.map((conn) => conn.id))
+      for (const connectionId of healthRetryAfterRef.current.keys()) {
+        if (!connectionIds.has(connectionId)) {
+          healthRetryAfterRef.current.delete(connectionId)
+        }
+      }
       // Start with previous data — only overwrite for connections that succeed
       const hMap: Record<string, boolean> = { ...prevHealthRef.current }
       const sMap: Record<string, boolean> = { ...prevSessionHealthRef.current }
@@ -1777,6 +1786,16 @@ export default function Mini() {
         connections.map(async (conn) => {
           const prefix = connections.length > 1 ? `${conn.id.slice(0, 8)}:` : ''
           try {
+            const retryAfter = healthRetryAfterRef.current.get(conn.id) || 0
+            if (Date.now() < retryAfter) {
+              for (const k of Object.keys(hMap)) {
+                if (prefix === '' || k.startsWith(prefix)) delete hMap[k]
+              }
+              for (const k of Object.keys(sMap)) {
+                if (prefix === '' || k.startsWith(prefix)) delete sMap[k]
+              }
+              return
+            }
             const oc = connToOcParams(conn)
             if (!oc) {
               // Incomplete remote connection — still clear stale health data for
@@ -1791,13 +1810,10 @@ export default function Mini() {
               return
             }
             const health = (await invoke('get_health', oc)) as { agents: AgentHealth[]; gatewayAlive?: boolean }
-            // Gateway dead (local OpenClaw process not running) — remove this
-            // connection from settings so the character cleanly goes idle instead
-            // of flickering between stale "working" and "idle" states.
+            // Gateway dead: clear stale state and back off instead of deleting
+            // the user's saved connection or retrying every second forever.
             if (health.gatewayAlive === false) {
-              console.warn('[pollHealth] gateway dead, removing connection:', conn.id)
-              const remaining = connections.filter((c) => c.id !== conn.id)
-              saveOcConnections(remaining)
+              healthRetryAfterRef.current.set(conn.id, Date.now() + 30_000)
               for (const k of Object.keys(hMap)) {
                 if (prefix === '' || k.startsWith(prefix)) delete hMap[k]
               }
@@ -1806,6 +1822,7 @@ export default function Mini() {
               }
               return
             }
+            healthRetryAfterRef.current.delete(conn.id)
             // Clear old entries for this connection, then fill fresh data
             for (const k of Object.keys(hMap)) {
               if (prefix === '' || k.startsWith(prefix)) delete hMap[k]
@@ -1947,7 +1964,7 @@ export default function Mini() {
     fetchAgents()
     pollHealth()
     const a = setInterval(fetchAgents, 5000)
-    const h = setInterval(pollHealth, 1000)
+    const h = setInterval(pollHealth, 3000)
     return () => {
       clearInterval(a)
       clearInterval(h)
