@@ -27,7 +27,7 @@ interface ClaudeStats {
 }
 
 type ChartMetric = 'tokens' | 'messages'
-type ClaudeStatsSource = 'cc' | 'codex' | 'cursor' | 'gemini' | 'hermes' | 'opencode'
+type ClaudeStatsSource = 'cc' | 'codex' | 'cursor' | 'gemini' | 'hermes' | 'opencode' | 'grok'
 
 function DailyChart({ stats }: { stats: DailyStats[] }) {
   const { t } = useTranslation()
@@ -275,11 +275,17 @@ export function ClaudeStatsView({ source = 'cc', isActive, channel, sshConn, her
           ? 'claudeStats.titleHermes'
           : source === 'opencode'
             ? 'claudeStats.titleOpencode'
-            : 'claudeStats.title'
+            : source === 'grok'
+              ? 'claudeStats.titleGrok'
+              : 'claudeStats.title'
 
-  if (source === 'cursor') {
-    const unsupportedTitle = t('claudeStats.cursorUnsupportedTitle', 'Cursor 暂不支持详细统计')
-    const unsupportedDesc = t('claudeStats.cursorUnsupportedDesc', 'Cursor 不向第三方工具暴露每次请求的 token 用量，oc-claw 无法在本地准确还原。请在 Cursor 应用内查看用量。')
+  if (source === 'cursor' || source === 'grok') {
+    const unsupportedTitle = source === 'grok'
+      ? t('claudeStats.grokUnsupportedTitle', 'Grok 暂不支持详细统计')
+      : t('claudeStats.cursorUnsupportedTitle', 'Cursor 暂不支持详细统计')
+    const unsupportedDesc = source === 'grok'
+      ? t('claudeStats.grokUnsupportedDesc', 'Grok Build 尚未提供可稳定解析的本地 token 遥测，请在 Grok /session-info 或账户页查看用量。')
+      : t('claudeStats.cursorUnsupportedDesc', 'Cursor 不向第三方工具暴露每次请求的 token 用量，oc-claw 无法在本地准确还原。请在 Cursor 应用内查看用量。')
     return (
       <div className="flex-1 min-h-0 px-5 py-5 flex flex-col gap-6">
         <div className="flex items-center justify-between">

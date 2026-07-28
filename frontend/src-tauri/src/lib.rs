@@ -6828,7 +6828,8 @@ pub struct ClaudeSession {
     /// Set dynamically in `get_claude_sessions` — not persisted.
     #[serde(rename = "isActiveTab")]
     pub is_active_tab: bool,
-    /// Source of this session: "cc" (Claude Code), "codex" (Codex), "cursor" (Cursor IDE), or "gemini" (Gemini CLI).
+    /// Source of this session: "cc" (Claude Code), "codex" (Codex), "cursor" (Cursor IDE),
+    /// "gemini" (Gemini CLI), "opencode", "hermes", or "grok" (Grok Build).
     pub source: String,
     /// Ghostty terminal `id` captured when the session is first seen.
     /// Used by `jump_to_claude_terminal` to select the exact tab instead
@@ -7986,7 +7987,12 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
             if !dominated { continue; }
 
             let is_desktop_hosted = session.host_terminal.as_deref() == Some("Claude Desktop");
-            if session.source == "cursor" || session.source == "codex" || session.source == "opencode" || is_desktop_hosted {
+            if session.source == "cursor"
+                || session.source == "codex"
+                || session.source == "opencode"
+                || session.source == "grok"
+                || is_desktop_hosted
+            {
                 if session.source == "codex" {
                     if let Some(path) = resolve_session_jsonl_path(&session.session_id, Some(&session.cwd)) {
                         if let Some((tool, tool_input)) = codex_pending_approval(&path) {
@@ -8001,8 +8007,9 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
                         }
                     }
                 }
-                // Cursor/Codex/opencode/CC Desktop: timeout-based staleness (120s without any event update).
-                // Hook PIDs are not stable enough for PID-alive checks in these environments.
+                // Cursor/Codex/opencode/grok/CC Desktop: timeout-based staleness
+                // (120s without any event update). Hook PIDs are not stable enough for
+                // PID-alive checks in these environments.
                 let age_ms = now_ms.saturating_sub(session.updated_at);
                 if age_ms > 120_000 {
                     log::info!(
@@ -8033,7 +8040,7 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
     let sessions = state.sessions.lock().map_err(|e| e.to_string())?;
     let active_tid = get_active_ghostty_terminal_id();
     let mut list: Vec<ClaudeSession> = sessions.values()
-        .filter(|s| !s.cwd.is_empty() || s.source == "cursor" || s.source == "opencode")
+        .filter(|s| !s.cwd.is_empty() || s.source == "cursor" || s.source == "opencode" || s.source == "grok")
         .filter(|s| !is_codex_internal_utility_session(s))
         .cloned()
         .collect();
@@ -8093,7 +8100,7 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
         // window is foregrounded (or our own panel is). macOS keeps matching by
         // the Ghostty terminal id captured by the plugin.
         #[cfg(target_os = "windows")]
-        if s.source == "opencode" {
+        if s.source == "opencode" || s.source == "grok" {
             s.is_active_tab = windows_terminal_session_active(s.pid) || panel_is_frontmost;
             continue;
         }
@@ -8680,6 +8687,13 @@ async fn get_claude_stats(source: Option<String>) -> Result<ClaudeStats, String>
 
     if source == "gemini" {
         return collect_gemini_stats();
+    }
+
+    // Grok Build does not yet expose a stable local token telemetry file that
+    // maps cleanly to ClaudeStats. Return empty so the UI can show a
+    // "not supported" style empty chart instead of CC totals.
+    if source == "grok" {
+        return Ok(empty_claude_stats());
     }
 
     if source == "hermes" {
@@ -10758,13 +10772,13 @@ end tell"#,
                 }
             }
             return Err("No PID tracked for this Codex session".to_string());
-        } else if source == "gemini" {
+        } else if source == "gemini" || source == "grok" {
             for app_name in ["Ghostty", "Terminal", "iTerm2", "iTerm", "Warp"] {
                 if try_activate_app(app_name) {
                     return Ok(format!("Activated {}", app_name));
                 }
             }
-            return Err("No PID tracked for this Gemini session".to_string());
+            return Err(format!("No PID tracked for this {} session", source));
         } else if source == "opencode" {
             for app_name in ["Ghostty", "Terminal", "iTerm2", "iTerm", "Warp"] {
                 if try_activate_app(app_name) {
@@ -11059,23 +11073,14 @@ end tell"#,
                 activate_window_by_pid(p);
                 return Ok("Activated Codex window".to_string());
             }
-        } else if source == "gemini" {
+        } else if source == "gemini" || source == "grok" || source == "opencode" {
             let terminal_exes = &[
                 "windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
                 "alacritty.exe", "wezterm-gui.exe", "hyper.exe",
             ];
             if let Some(p) = find_pid_by_exe_names(terminal_exes) {
                 activate_window_by_pid(p);
-                return Ok("Activated terminal for Gemini session".to_string());
-            }
-        } else if source == "opencode" {
-            let terminal_exes = &[
-                "windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
-                "alacritty.exe", "wezterm-gui.exe", "hyper.exe",
-            ];
-            if let Some(p) = find_pid_by_exe_names(terminal_exes) {
-                activate_window_by_pid(p);
-                return Ok("Activated terminal for opencode session".to_string());
+                return Ok(format!("Activated terminal for {} session", source));
             }
         } else if source == "hermes" {
             let plat = platform.as_deref().unwrap_or("unknown").to_lowercase();
@@ -13193,23 +13198,26 @@ fn process_claude_event(
 
         let raw_hook_event = event.get("event")
             .or_else(|| event.get("hook_event_name"))
+            .or_else(|| event.get("hookEventName"))
             .or_else(|| event.get("codex_event_type"))
             .and_then(|v| v.as_str()).unwrap_or("").to_string();
         // Normalize event names from various agents to CC's PascalCase.
         // Cursor uses camelCase, Gemini CLI uses PascalCase (BeforeAgent/AfterAgent etc.),
+        // Grok Build uses camelCase field names and often snake_case event tokens,
         // CC uses PascalCase (UserPromptSubmit, Stop, etc.).
         let hook_event = match raw_hook_event.as_str() {
             "beforeSubmitPrompt" => "UserPromptSubmit".to_string(),
-            "hook-user-prompt-submit" => "UserPromptSubmit".to_string(),
-            "sessionStart" => "SessionStart".to_string(),
-            "sessionEnd" => "SessionEnd".to_string(),
+            "hook-user-prompt-submit" | "user_prompt_submit" => "UserPromptSubmit".to_string(),
+            "sessionStart" | "session_start" => "SessionStart".to_string(),
+            "sessionEnd" | "session_end" => "SessionEnd".to_string(),
             "agentStop" => "Stop".to_string(),
-            "StopFailure" | "stopFailure" => "Stop".to_string(),
-            "preToolUse" => "PreToolUse".to_string(),
-            "postToolUse" | "postToolUseFailure" => "PostToolUse".to_string(),
-            "subagentStart" => "PreToolUse".to_string(),
-            "subagentStop" => "SubagentStop".to_string(),
-            "preCompact" => "PreCompact".to_string(),
+            "StopFailure" | "stopFailure" | "stop_failure" => "Stop".to_string(),
+            "preToolUse" | "pre_tool_use" => "PreToolUse".to_string(),
+            "postToolUse" | "postToolUseFailure" | "post_tool_use" | "post_tool_use_failure" => "PostToolUse".to_string(),
+            "subagentStart" | "subagent_start" | "SubagentStart" => "PreToolUse".to_string(),
+            "subagentStop" | "subagent_stop" | "subagent_end" | "SubagentEnd" => "SubagentStop".to_string(),
+            "preCompact" | "pre_compact" => "PreCompact".to_string(),
+            "postCompact" | "post_compact" | "PostCompact" => "PostToolUse".to_string(),
             // Cursor-specific tool events → map to PreToolUse/PostToolUse
             "beforeShellExecution" | "beforeMCPExecution" | "beforeReadFile" => "PreToolUse".to_string(),
             "afterShellExecution" | "afterMCPExecution" | "afterFileEdit" => "PostToolUse".to_string(),
@@ -13222,6 +13230,7 @@ fn process_claude_event(
             "AfterTool" => "PostToolUse".to_string(),
             "Notification" => "Stop".to_string(),
             "PreCompress" => "PreCompact".to_string(),
+            "permission_denied" | "PermissionDenied" => "PostToolUse".to_string(),
             other => other.to_string(),
         };
 
@@ -13262,6 +13271,7 @@ fn process_claude_event(
             "PreToolUse" => {
                 let tool = event.get("tool")
                     .or_else(|| event.get("tool_name"))
+                    .or_else(|| event.get("toolName"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 // Different clients may report interactive choice tools with
@@ -13372,7 +13382,8 @@ fn process_claude_event(
                         "gemini" => 3,
                         "hermes" => 4,
                         "opencode" => 5,
-                        "cursor" => 6,
+                        "grok" => 6,
+                        "cursor" => 7,
                         _ => 0,
                     }
                 };
@@ -13384,13 +13395,19 @@ fn process_claude_event(
                 // - PreToolUse with tool=Agent → a sub-agent is being launched
                 // - SubagentStop → a sub-agent has completed
                 // Sound only plays on Stop when pending_agents == 0 (all agents done).
-                let tool_name = event.get("tool").or_else(|| event.get("tool_name"))
+                let tool_name = event.get("tool")
+                    .or_else(|| event.get("tool_name"))
+                    .or_else(|| event.get("toolName"))
                     .and_then(|v| v.as_str()).unwrap_or("");
                 if hook_event == "UserPromptSubmit" {
                     // New user prompt = fresh start. Reset counter in case previous
                     // agents were killed or SubagentStop was never delivered.
                     session.pending_agents = 0;
-                } else if (hook_event == "PreToolUse" && tool_name == "Agent") || raw_hook_event == "subagentStart" {
+                } else if (hook_event == "PreToolUse" && (tool_name == "Agent" || tool_name == "spawn_subagent" || tool_name == "Task"))
+                    || raw_hook_event == "subagentStart"
+                    || raw_hook_event == "subagent_start"
+                    || raw_hook_event == "SubagentStart"
+                {
                     session.pending_agents += 1;
                     log::info!("[claude_event] session={} Agent launched, pending_agents={}",
                         &session_id[..session_id.len().min(8)], session.pending_agents);
@@ -13488,7 +13505,11 @@ fn process_claude_event(
                     }
                 }
 
-                if let Some(t) = event.get("tool").or_else(|| event.get("tool_name")).and_then(|v| v.as_str()) {
+                if let Some(t) = event.get("tool")
+                    .or_else(|| event.get("tool_name"))
+                    .or_else(|| event.get("toolName"))
+                    .and_then(|v| v.as_str())
+                {
                     if !t.is_empty() { session.tool = Some(t.to_string()); }
                 }
                 if let Some(tool_input_val) = event.get("toolInput").or_else(|| event.get("tool_input")) {
@@ -13616,15 +13637,20 @@ fn process_claude_event(
                         // still triggers when stop payload omits assistant text.
                         let resp_from_event = event.get("lastResponse")
                             .or_else(|| event.get("last_assistant_message"))
+                            .or_else(|| event.get("lastAssistantMessage"))
                             .or_else(|| event.get("codex_last_assistant_message"))
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string());
                         if resp_from_event.is_some() {
                             session.last_response = resp_from_event;
                         } else if session.last_response.is_none()
-                            && (session.source == "cursor" || session.source == "codex" || session.source == "gemini" || session.source == "opencode")
+                            && (session.source == "cursor"
+                                || session.source == "codex"
+                                || session.source == "gemini"
+                                || session.source == "opencode"
+                                || session.source == "grok")
                         {
-                            // Gemini/opencode hooks carry no assistant text, so fall
+                            // Gemini/opencode/grok hooks may omit assistant text, so fall
                             // back to a placeholder like Cursor/Codex so the completion
                             // popup still triggers. The frontend renders "✓" specially.
                             session.last_response = Some("✓".to_string());
@@ -14030,6 +14056,381 @@ try {
     let json_str = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     std::fs::write(&settings_path, json_str).map_err(|e| e.to_string())?;
     log::info!("[gemini_hooks] installed hooks to {:?}", settings_path);
+
+    Ok(())
+}
+
+// ─── Grok Build Integration ────────────────────────────────────────────
+
+/// Install hooks for xAI Grok Build CLI (`grok`).
+/// Writes `~/.grok/hooks/ooclaw-grok-hook.{sh,ps1}` plus a discovery JSON
+/// `~/.grok/hooks/ooclaw-oc-claw.json` (Grok merges all `~/.grok/hooks/*.json`).
+/// Events use Claude-compatible names; the hook script normalizes Grok's
+/// camelCase/snake_case stdin envelope into the shared oc-claw event shape.
+#[tauri::command]
+async fn install_grok_hooks() -> Result<(), String> {
+    let home = dirs::home_dir().ok_or("no home dir")?;
+    let grok_dir = home.join(".grok");
+
+    // Skip if Grok Build is not installed
+    if !grok_dir.exists() {
+        log::info!("[grok_hooks] ~/.grok/ not found — skipping");
+        return Ok(());
+    }
+
+    let hooks_dir = grok_dir.join("hooks");
+    std::fs::create_dir_all(&hooks_dir).map_err(|e| e.to_string())?;
+
+    #[cfg(unix)]
+    let hook_path = hooks_dir.join("ooclaw-grok-hook.sh");
+    #[cfg(windows)]
+    let hook_path = hooks_dir.join("ooclaw-grok-hook.ps1");
+
+    #[cfg(unix)]
+    {
+        let hook_script = r#"#!/bin/bash
+# ooclaw Grok Build hook - forwards events to /tmp/ooclaw-grok.sock
+SOCKET_PATH="/tmp/ooclaw-grok.sock"
+[ -S "$SOCKET_PATH" ] || exit 0
+
+# Grok spawns the hook as a child; PPID is the grok process.
+export GROK_HOOK_PID=$PPID
+
+# Cache Ghostty terminal ID (same expression as get_active_ghostty_terminal_id)
+_TID_CACHE="/tmp/ooclaw-grok-tid-$PPID"
+if [ -f "$_TID_CACHE" ]; then
+    export GHOSTTY_TID=$(cat "$_TID_CACHE" 2>/dev/null)
+else
+    export GHOSTTY_TID=$(osascript -e 'try
+tell application "Ghostty" to return id of first terminal of selected tab of front window as text
+end try' 2>/dev/null || echo "")
+    [ -n "$GHOSTTY_TID" ] && echo "$GHOSTTY_TID" > "$_TID_CACHE" 2>/dev/null
+fi
+
+/usr/bin/python3 -c "
+import json, os, socket, sys
+
+raw = sys.stdin.read()
+if not raw.strip():
+    sys.exit(0)
+
+try:
+    data = json.loads(raw)
+except Exception:
+    sys.exit(0)
+
+if not isinstance(data, dict):
+    sys.exit(0)
+
+# Grok may emit PascalCase (SessionStart), camelCase (sessionStart), or
+# snake_case event tokens in hookEventName / hook_event_name.
+raw_event = (
+    data.get('event')
+    or data.get('hook_event_name')
+    or data.get('hookEventName')
+    or os.environ.get('GROK_HOOK_EVENT', '')
+    or ''
+)
+raw_event = str(raw_event).strip()
+
+EVENT_MAP = {
+    'session_start': 'SessionStart', 'sessionstart': 'SessionStart', 'SessionStart': 'SessionStart',
+    'session_end': 'SessionEnd', 'sessionend': 'SessionEnd', 'SessionEnd': 'SessionEnd',
+    'user_prompt_submit': 'UserPromptSubmit', 'userpromptsubmit': 'UserPromptSubmit',
+    'UserPromptSubmit': 'UserPromptSubmit', 'beforeSubmitPrompt': 'UserPromptSubmit',
+    'pre_tool_use': 'PreToolUse', 'pretooluse': 'PreToolUse', 'PreToolUse': 'PreToolUse',
+    'post_tool_use': 'PostToolUse', 'posttooluse': 'PostToolUse', 'PostToolUse': 'PostToolUse',
+    'post_tool_use_failure': 'PostToolUse', 'posttoolusefailure': 'PostToolUse',
+    'PostToolUseFailure': 'PostToolUse',
+    'stop': 'Stop', 'Stop': 'Stop', 'agentStop': 'Stop',
+    'stop_failure': 'Stop', 'stopfailure': 'Stop', 'StopFailure': 'Stop',
+    'subagent_start': 'SubagentStart', 'subagentstart': 'SubagentStart', 'SubagentStart': 'SubagentStart',
+    'subagent_stop': 'SubagentStop', 'subagentstop': 'SubagentStop', 'SubagentStop': 'SubagentStop',
+    'subagent_end': 'SubagentStop', 'SubagentEnd': 'SubagentStop',
+    'pre_compact': 'PreCompact', 'precompact': 'PreCompact', 'PreCompact': 'PreCompact',
+    'post_compact': 'PostToolUse', 'postcompact': 'PostToolUse', 'PostCompact': 'PostToolUse',
+    'permission_denied': 'PostToolUse', 'permissiondenied': 'PostToolUse', 'PermissionDenied': 'PostToolUse',
+    'notification': 'Notification', 'Notification': 'Notification',
+}
+
+# Normalize lookup: try exact, then lowercased compact form
+mapped = EVENT_MAP.get(raw_event)
+if mapped is None:
+    compact = raw_event.replace('_', '').replace('-', '').lower()
+    mapped = EVENT_MAP.get(compact) or EVENT_MAP.get(raw_event)
+if not mapped:
+    # Unknown passive events: ignore
+    sys.exit(0)
+
+# Drop pure notifications (no permission semantics in Grok Build TUI)
+if mapped == 'Notification':
+    sys.exit(0)
+
+# Session-end observe-only Stop (reason != end_turn) still marks stopped; keep it.
+
+session_id = (
+    data.get('sessionId') or data.get('session_id')
+    or os.environ.get('GROK_SESSION_ID', '') or ''
+)
+cwd = data.get('cwd') or data.get('workspaceRoot') or data.get('workspace_root') or ''
+tool_name = data.get('tool') or data.get('toolName') or data.get('tool_name') or ''
+if mapped == 'SubagentStart':
+    # Count pending sub-agents like CC's Agent tool launches
+    tool_name = tool_name or 'Agent'
+    mapped = 'PreToolUse'
+
+prompt = (
+    data.get('userPrompt') or data.get('prompt') or data.get('user_prompt')
+    or data.get('content') or ''
+)
+if isinstance(prompt, list):
+    # Rare: content blocks
+    parts = []
+    for p in prompt:
+        if isinstance(p, dict) and p.get('text'):
+            parts.append(str(p['text']))
+        elif isinstance(p, str):
+            parts.append(p)
+    prompt = ''.join(parts)
+prompt = str(prompt) if prompt is not None else ''
+
+last_resp = (
+    data.get('lastResponse') or data.get('lastAssistantMessage')
+    or data.get('last_assistant_message') or ''
+)
+if last_resp is None:
+    last_resp = ''
+last_resp = str(last_resp)
+
+tool_input = data.get('toolInput') or data.get('tool_input')
+
+pid = 0
+try:
+    pid = int(os.environ.get('GROK_HOOK_PID', '0') or '0')
+except Exception:
+    pid = 0
+ghostty_tid = os.environ.get('GHOSTTY_TID', '') or ''
+
+output = {
+    'sessionId': str(session_id),
+    'cwd': str(cwd),
+    'event': mapped,
+    'source': 'grok',
+}
+if tool_name:
+    output['tool'] = str(tool_name)
+if tool_input is not None:
+    output['toolInput'] = tool_input
+if prompt:
+    # Cap prompt size so huge paste does not stall the socket
+    output['userPrompt'] = prompt[:4000]
+if last_resp:
+    output['lastResponse'] = last_resp[:4000]
+if pid:
+    output['pid'] = pid
+if ghostty_tid:
+    output['terminalId'] = ghostty_tid
+
+payload = json.dumps(output, ensure_ascii=False)
+
+# PreToolUse is a blocking gate in Grok — always allow so oc-claw never stalls Grok.
+# Stop/SubagentStop: empty stdout + exit 0 allows the agent to finish.
+gating = None
+if mapped == 'PreToolUse':
+    gating = json.dumps({'decision': 'allow'})
+
+try:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(1.0)
+    sock.connect('$SOCKET_PATH')
+    sock.sendall(payload.encode('utf-8'))
+    sock.shutdown(socket.SHUT_WR)
+    sock.close()
+except Exception:
+    pass
+
+if gating is not None:
+    sys.stdout.write(gating)
+sys.exit(0)
+"
+"#;
+        std::fs::write(&hook_path, hook_script).map_err(|e| e.to_string())?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(windows)]
+    {
+        let ps1_script = r#"$ErrorActionPreference = 'SilentlyContinue'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+try {
+    $raw = [Console]::In.ReadToEnd()
+    if ([string]::IsNullOrWhiteSpace($raw)) { exit 0 }
+
+    $obj = $null
+    try { $obj = $raw | ConvertFrom-Json } catch { exit 0 }
+    if ($null -eq $obj) { exit 0 }
+
+    $rawEvent = ''
+    if ($obj.event) { $rawEvent = [string]$obj.event }
+    elseif ($obj.hook_event_name) { $rawEvent = [string]$obj.hook_event_name }
+    elseif ($obj.hookEventName) { $rawEvent = [string]$obj.hookEventName }
+    elseif ($env:GROK_HOOK_EVENT) { $rawEvent = [string]$env:GROK_HOOK_EVENT }
+    $rawEvent = $rawEvent.Trim()
+
+    $eventMap = @{
+        'session_start' = 'SessionStart'; 'sessionstart' = 'SessionStart'; 'SessionStart' = 'SessionStart'
+        'session_end' = 'SessionEnd'; 'sessionend' = 'SessionEnd'; 'SessionEnd' = 'SessionEnd'
+        'user_prompt_submit' = 'UserPromptSubmit'; 'userpromptsubmit' = 'UserPromptSubmit'
+        'UserPromptSubmit' = 'UserPromptSubmit'; 'beforeSubmitPrompt' = 'UserPromptSubmit'
+        'pre_tool_use' = 'PreToolUse'; 'pretooluse' = 'PreToolUse'; 'PreToolUse' = 'PreToolUse'
+        'post_tool_use' = 'PostToolUse'; 'posttooluse' = 'PostToolUse'; 'PostToolUse' = 'PostToolUse'
+        'post_tool_use_failure' = 'PostToolUse'; 'posttoolusefailure' = 'PostToolUse'
+        'PostToolUseFailure' = 'PostToolUse'
+        'stop' = 'Stop'; 'Stop' = 'Stop'; 'agentStop' = 'Stop'
+        'stop_failure' = 'Stop'; 'stopfailure' = 'Stop'; 'StopFailure' = 'Stop'
+        'subagent_start' = 'SubagentStart'; 'subagentstart' = 'SubagentStart'; 'SubagentStart' = 'SubagentStart'
+        'subagent_stop' = 'SubagentStop'; 'subagentstop' = 'SubagentStop'; 'SubagentStop' = 'SubagentStop'
+        'subagent_end' = 'SubagentStop'; 'SubagentEnd' = 'SubagentStop'
+        'pre_compact' = 'PreCompact'; 'precompact' = 'PreCompact'; 'PreCompact' = 'PreCompact'
+        'post_compact' = 'PostToolUse'; 'postcompact' = 'PostToolUse'; 'PostCompact' = 'PostToolUse'
+        'permission_denied' = 'PostToolUse'; 'permissiondenied' = 'PostToolUse'; 'PermissionDenied' = 'PostToolUse'
+        'notification' = 'Notification'; 'Notification' = 'Notification'
+    }
+
+    $mapped = $null
+    if ($eventMap.ContainsKey($rawEvent)) {
+        $mapped = $eventMap[$rawEvent]
+    } else {
+        $compact = ($rawEvent -replace '[_-]', '').ToLowerInvariant()
+        if ($eventMap.ContainsKey($compact)) { $mapped = $eventMap[$compact] }
+    }
+    if (-not $mapped -or $mapped -eq 'Notification') { exit 0 }
+
+    $sessionId = ''
+    if ($obj.sessionId) { $sessionId = [string]$obj.sessionId }
+    elseif ($obj.session_id) { $sessionId = [string]$obj.session_id }
+    elseif ($env:GROK_SESSION_ID) { $sessionId = [string]$env:GROK_SESSION_ID }
+
+    $cwd = ''
+    if ($obj.cwd) { $cwd = [string]$obj.cwd }
+    elseif ($obj.workspaceRoot) { $cwd = [string]$obj.workspaceRoot }
+    elseif ($obj.workspace_root) { $cwd = [string]$obj.workspace_root }
+
+    $toolName = ''
+    if ($obj.tool) { $toolName = [string]$obj.tool }
+    elseif ($obj.toolName) { $toolName = [string]$obj.toolName }
+    elseif ($obj.tool_name) { $toolName = [string]$obj.tool_name }
+
+    if ($mapped -eq 'SubagentStart') {
+        if (-not $toolName) { $toolName = 'Agent' }
+        $mapped = 'PreToolUse'
+    }
+
+    $prompt = ''
+    if ($obj.userPrompt) { $prompt = [string]$obj.userPrompt }
+    elseif ($obj.prompt) { $prompt = [string]$obj.prompt }
+    elseif ($obj.user_prompt) { $prompt = [string]$obj.user_prompt }
+
+    $lastResp = ''
+    if ($obj.lastResponse) { $lastResp = [string]$obj.lastResponse }
+    elseif ($obj.lastAssistantMessage) { $lastResp = [string]$obj.lastAssistantMessage }
+    elseif ($obj.last_assistant_message) { $lastResp = [string]$obj.last_assistant_message }
+
+    # Parent of this powershell process is typically the grok host.
+    $pidVal = 0
+    try {
+        $pidVal = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue).ParentProcessId
+    } catch { $pidVal = 0 }
+
+    $output = @{
+        sessionId = $sessionId
+        cwd = $cwd
+        event = $mapped
+        source = 'grok'
+    }
+    if ($toolName) { $output['tool'] = $toolName }
+    if ($obj.toolInput) { $output['toolInput'] = $obj.toolInput }
+    elseif ($obj.tool_input) { $output['toolInput'] = $obj.tool_input }
+    if ($prompt) {
+        if ($prompt.Length -gt 4000) { $prompt = $prompt.Substring(0, 4000) }
+        $output['userPrompt'] = $prompt
+    }
+    if ($lastResp) {
+        if ($lastResp.Length -gt 4000) { $lastResp = $lastResp.Substring(0, 4000) }
+        $output['lastResponse'] = $lastResp
+    }
+    if ($pidVal -gt 0) { $output['pid'] = $pidVal }
+
+    $payload = $output | ConvertTo-Json -Compress -Depth 10
+
+    $client = [System.Net.Sockets.TcpClient]::new('127.0.0.1', 19288)
+    $stream = $client.GetStream()
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+    $client.Client.Shutdown([System.Net.Sockets.SocketShutdown]::Send)
+    $client.Close()
+
+    if ($mapped -eq 'PreToolUse') {
+        [Console]::Out.Write('{"decision":"allow"}')
+        [Console]::Out.Flush()
+    }
+} catch {
+    # fail-open: never block Grok
+}
+"#;
+        std::fs::write(&hook_path, ps1_script).map_err(|e| e.to_string())?;
+    }
+
+    // Register via a dedicated JSON file under ~/.grok/hooks/ (auto-discovered).
+    #[cfg(windows)]
+    let hook_command = format!(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
+        hook_path.to_string_lossy(),
+    );
+    #[cfg(not(windows))]
+    let hook_command = hook_path.to_string_lossy().to_string();
+
+    let handler = serde_json::json!({
+        "type": "command",
+        "command": hook_command,
+        "timeout": 5
+    });
+    // Stop/SubagentStop may run gates; keep a slightly higher timeout but still
+    // fail-open so Grok is never stuck waiting on oc-claw.
+    let stop_handler = serde_json::json!({
+        "type": "command",
+        "command": hook_command,
+        "timeout": 10
+    });
+
+    let matcher_group = |handler: &serde_json::Value| {
+        serde_json::json!([{ "hooks": [handler] }])
+    };
+
+    let config = serde_json::json!({
+        "hooks": {
+            "SessionStart": matcher_group(&handler),
+            "SessionEnd": matcher_group(&handler),
+            "UserPromptSubmit": matcher_group(&handler),
+            "PreToolUse": matcher_group(&handler),
+            "PostToolUse": matcher_group(&handler),
+            "PostToolUseFailure": matcher_group(&handler),
+            "Stop": matcher_group(&stop_handler),
+            "StopFailure": matcher_group(&handler),
+            "SubagentStart": matcher_group(&handler),
+            "SubagentStop": matcher_group(&stop_handler),
+            "PreCompact": matcher_group(&handler),
+            "PostCompact": matcher_group(&handler),
+        }
+    });
+
+    let config_path = hooks_dir.join("ooclaw-oc-claw.json");
+    let json_str = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    std::fs::write(&config_path, json_str).map_err(|e| e.to_string())?;
+    log::info!("[grok_hooks] installed hooks to {:?}", config_path);
 
     Ok(())
 }
@@ -16459,6 +16860,74 @@ fn start_gemini_socket_server(
     }
 }
 
+/// Start the Grok Build IPC server.
+/// On macOS/Linux: Unix domain socket at /tmp/ooclaw-grok.sock
+/// On Windows: TCP server on localhost:19288
+fn start_grok_socket_server(
+    claude_state: Arc<Mutex<HashMap<String, ClaudeSession>>>,
+    app: tauri::AppHandle,
+) {
+    #[cfg(unix)]
+    {
+        let socket_path = "/tmp/ooclaw-grok.sock";
+        let _ = std::fs::remove_file(socket_path);
+        let listener = match std::os::unix::net::UnixListener::bind(socket_path) {
+            Ok(l) => l,
+            Err(e) => { log::warn!("[grok_socket] bind failed: {}", e); return; }
+        };
+        log::info!("[grok_socket] listening on {}", socket_path);
+
+        let state = Arc::clone(&claude_state);
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if let Ok(mut stream) = stream {
+                    let state = Arc::clone(&state);
+                    let app = app2.clone();
+                    std::thread::spawn(move || {
+                        use std::io::Read;
+                        let mut buf = String::new();
+                        let _ = stream.read_to_string(&mut buf);
+                        if !buf.is_empty() {
+                            // Grok handles permissions in its own TUI; never block.
+                            process_claude_event(&buf, &state, &app, Some("grok"));
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        let listener = match std::net::TcpListener::bind("127.0.0.1:19288") {
+            Ok(l) => l,
+            Err(e) => { log::warn!("[grok_socket] TCP bind failed: {}", e); return; }
+        };
+        log::info!("[grok_socket] listening on 127.0.0.1:19288");
+
+        let state = Arc::clone(&claude_state);
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if let Ok(mut stream) = stream {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let state = Arc::clone(&state);
+                    let app = app2.clone();
+                    std::thread::spawn(move || {
+                        use std::io::Read;
+                        let mut buf = String::new();
+                        let _ = stream.read_to_string(&mut buf);
+                        if !buf.is_empty() {
+                            process_claude_event(&buf, &state, &app, Some("grok"));
+                        }
+                    });
+                }
+            }
+        });
+    }
+}
+
 /// Start the opencode IPC server.
 /// On macOS/Linux: Unix domain socket at /tmp/ooclaw-opencode.sock
 /// On Windows: TCP server on localhost:19287
@@ -17060,6 +17529,10 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(install_cursor_hooks()) {
                 log::warn!("Failed to install Cursor hooks on startup: {}", e);
             }
+            // Install Grok Build hooks on startup (idempotent, skips if ~/.grok/ missing)
+            if let Err(e) = tauri::async_runtime::block_on(install_grok_hooks()) {
+                log::warn!("Failed to install Grok hooks on startup: {}", e);
+            }
             // Install Gemini CLI hooks on startup (idempotent, skips if ~/.gemini/ missing)
             if let Err(e) = tauri::async_runtime::block_on(install_gemini_hooks()) {
                 log::warn!("Failed to install Gemini hooks on startup: {}", e);
@@ -17308,6 +17781,14 @@ pub fn run() {
                 start_gemini_socket_server(sessions_arc, app.handle().clone());
             }
 
+            // Start Grok Build socket server (shares ClaudeState for unified session tracking).
+            // Unix uses /tmp/ooclaw-grok.sock, Windows uses TCP 127.0.0.1:19288.
+            {
+                let claude_state = app.state::<ClaudeState>();
+                let sessions_arc = Arc::clone(&claude_state.sessions);
+                start_grok_socket_server(sessions_arc, app.handle().clone());
+            }
+
             // Start opencode socket server (shares ClaudeState for unified session tracking).
             // Unix uses /tmp/ooclaw-opencode.sock, Windows uses TCP 127.0.0.1:19287.
             {
@@ -17393,7 +17874,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_status, send_chat, open_detail_panel, save_character_gif, delete_character_assets, delete_character_gif, get_agents, get_health, get_agent_metrics, interrupt_agent, scan_characters, get_agent_extra_info, open_mini, close_mini, set_mini_expanded, set_mini_size, set_efficiency_hover_tracking, cursor_over_mini_window, set_outside_click_watch, resize_mini_height, move_mini_by, get_mini_origin, get_mini_monitor_rect, set_mini_origin, set_ime_mode, get_agent_sessions, get_session_preview, get_session_messages, get_active_sessions, proxy_post, play_sound, get_claude_sessions, get_claude_conversation, install_claude_hooks, install_codex_hooks, install_cursor_hooks, install_gemini_hooks, install_opencode_hooks, install_hermes_hooks, test_hermes_hook, install_hermes_remote_plugin, get_hermes_remote_stats, get_hermes_remote_sessions, get_hermes_sessions_summary, get_hermes_recent_activity, get_hermes_remote_recent_activity, test_hermes_ssh, remove_claude_session, resolve_claude_permission, get_claude_stats, open_url, activate_app, focus_cursor_terminal, check_ax_permission, request_ax_permission, jump_to_claude_terminal, check_for_update, run_update, close_ssh, read_local_file, list_backgrounds, save_background, get_background_data, exit_app, get_ssh_key_info, reset_ssh, get_ui_scale, list_custom_codex_pets, open_codex_pets_dir, import_codex_pet, pick_codex_pet_folder, reassert_floating, spawn_demo_mascot, close_demo_mascot, close_demo_mascots, spawn_extra_mascot, close_extra_mascot, close_extra_mascots, list_extra_mascots, set_extra_mascots_hidden, debug_log, update_tray_language, set_pet_mode_window, set_pet_context_menu, set_pet_pomodoro_active, get_now_playing, get_system_idle_time, get_keyboard_idle_secs])
+        .invoke_handler(tauri::generate_handler![get_status, send_chat, open_detail_panel, save_character_gif, delete_character_assets, delete_character_gif, get_agents, get_health, get_agent_metrics, interrupt_agent, scan_characters, get_agent_extra_info, open_mini, close_mini, set_mini_expanded, set_mini_size, set_efficiency_hover_tracking, cursor_over_mini_window, set_outside_click_watch, resize_mini_height, move_mini_by, get_mini_origin, get_mini_monitor_rect, set_mini_origin, set_ime_mode, get_agent_sessions, get_session_preview, get_session_messages, get_active_sessions, proxy_post, play_sound, get_claude_sessions, get_claude_conversation, install_claude_hooks, install_codex_hooks, install_cursor_hooks, install_gemini_hooks, install_grok_hooks, install_opencode_hooks, install_hermes_hooks, test_hermes_hook, install_hermes_remote_plugin, get_hermes_remote_stats, get_hermes_remote_sessions, get_hermes_sessions_summary, get_hermes_recent_activity, get_hermes_remote_recent_activity, test_hermes_ssh, remove_claude_session, resolve_claude_permission, get_claude_stats, open_url, activate_app, focus_cursor_terminal, check_ax_permission, request_ax_permission, jump_to_claude_terminal, check_for_update, run_update, close_ssh, read_local_file, list_backgrounds, save_background, get_background_data, exit_app, get_ssh_key_info, reset_ssh, get_ui_scale, list_custom_codex_pets, open_codex_pets_dir, import_codex_pet, pick_codex_pet_folder, reassert_floating, spawn_demo_mascot, close_demo_mascot, close_demo_mascots, spawn_extra_mascot, close_extra_mascot, close_extra_mascots, list_extra_mascots, set_extra_mascots_hidden, debug_log, update_tray_language, set_pet_mode_window, set_pet_context_menu, set_pet_pomodoro_active, get_now_playing, get_system_idle_time, get_keyboard_idle_secs])
         .manage(ActiveAgentPid { pid: Mutex::new(None) })
         .manage(ClaudeState { sessions: Arc::new(Mutex::new(HashMap::new())), pending_permissions: Arc::new(Mutex::new(HashMap::new())), dismissed: Arc::new(Mutex::new(std::collections::HashSet::new())) })
         .run(tauri::generate_context!())

@@ -114,7 +114,7 @@ const MASCOT_BASE_SIZE = 43
 const SESSION_SPRITE_DISPLAY_MULTIPLIER = 0.88
 
 type PetState = 'idle' | 'working' | 'compacting' | 'waiting'
-type ClaudeStatsSource = 'cc' | 'codex' | 'cursor' | 'gemini' | 'hermes' | 'opencode'
+type ClaudeStatsSource = 'cc' | 'codex' | 'cursor' | 'gemini' | 'hermes' | 'opencode' | 'grok'
 const TRANSIENT_PET_ACTIONS: PetAction[] = ['eat', 'headpat', 'dance', 'farewell', 'angry', 'spin', 'milktea', 'walkout']
 
 // Priority: higher number = harder to interrupt
@@ -502,6 +502,7 @@ export default function Mini() {
     if (source === 'gemini') return 'gemini'
     if (source === 'hermes') return 'hermes'
     if (source === 'opencode') return 'opencode'
+    if (source === 'grok') return 'grok'
     return 'cc'
   }, [])
   const resolveClaudeStatsSourceBySession = useCallback(
@@ -523,6 +524,7 @@ export default function Mini() {
   const [enableCodex, setEnableCodex] = useState(true)
   const [enableCursor, setEnableCursor] = useState(true)
   const [enableGemini, setEnableGemini] = useState(true)
+  const [enableGrok, setEnableGrok] = useState(true)
   const [enableOpencode, setEnableOpencode] = useState(true)
   const [hermesConns, setHermesConns] = useState<{ id: string; type: 'local' | 'remote'; host?: string; user?: string }[]>([])
   // Hermes is enabled whenever at least one connection is configured, mirroring
@@ -532,6 +534,7 @@ export default function Mini() {
   const [codexSoundEnabled, setCodexSoundEnabled] = useState(true)
   const [cursorSoundEnabled, setCursorSoundEnabled] = useState(false)
   const [geminiSoundEnabled, setGeminiSoundEnabled] = useState(true)
+  const [grokSoundEnabled, setGrokSoundEnabled] = useState(true)
   const [opencodeSoundEnabled, setOpencodeSoundEnabled] = useState(true)
   const [hermesSoundEnabled, setHermesSoundEnabled] = useState(false)
   const [notifySound, setNotifySound] = useState<'default' | 'manbo'>('default')
@@ -2063,6 +2066,10 @@ export default function Mini() {
       const gemEnabled = gem !== false
       setEnableGemini(gemEnabled)
       if (gemEnabled) invoke('install_gemini_hooks').catch(() => {})
+      const grk = await store.get('enable_grok')
+      const grkEnabled = grk !== false
+      setEnableGrok(grkEnabled)
+      if (grkEnabled) invoke('install_grok_hooks').catch(() => {})
       const oc = await store.get('enable_opencode')
       const ocEnabled = oc !== false
       setEnableOpencode(ocEnabled)
@@ -2079,6 +2086,8 @@ export default function Mini() {
       if (typeof csnd === 'boolean') setCursorSoundEnabled(csnd)
       const gsnd = await store.get('gemini_sound_enabled')
       if (typeof gsnd === 'boolean') setGeminiSoundEnabled(gsnd)
+      const grksnd = await store.get('grok_sound_enabled')
+      if (typeof grksnd === 'boolean') setGrokSoundEnabled(grksnd)
       const ocsnd = await store.get('opencode_sound_enabled')
       if (typeof ocsnd === 'boolean') setOpencodeSoundEnabled(ocsnd)
       const hsnd = await store.get('hermes_sound_enabled')
@@ -2148,7 +2157,7 @@ export default function Mini() {
   // Poll Claude/Codex/Cursor sessions
   useEffect(() => {
     if (appMode !== 'coding') { setClaudeSessions([]); return }
-    if (!(enableClaudeCode || enableClaudeDesktop || enableCodex || enableCursor || enableGemini || enableOpencode || enableHermes)) {
+    if (!(enableClaudeCode || enableClaudeDesktop || enableCodex || enableCursor || enableGemini || enableGrok || enableOpencode || enableHermes)) {
       setClaudeSessions([])
       return
     }
@@ -2338,9 +2347,9 @@ export default function Mini() {
     poll()
     const t = setInterval(poll, 2000)
     return () => clearInterval(t)
-  }, [enableClaudeCode, enableClaudeDesktop, enableCodex, enableCursor, enableGemini, enableOpencode, enableHermes, hermesConns, appMode])
+  }, [enableClaudeCode, enableClaudeDesktop, enableCodex, enableCursor, enableGemini, enableGrok, enableOpencode, enableHermes, hermesConns, appMode])
 
-  // Listen for Claude/Codex/Cursor task completion → play sound
+  // Listen for Claude/Codex/Cursor/Grok task completion → play sound
   const soundEnabledRef = useRef(soundEnabled)
   soundEnabledRef.current = soundEnabled
   const codexSoundEnabledRef = useRef(codexSoundEnabled)
@@ -2349,6 +2358,8 @@ export default function Mini() {
   cursorSoundEnabledRef.current = cursorSoundEnabled
   const geminiSoundEnabledRef = useRef(geminiSoundEnabled)
   geminiSoundEnabledRef.current = geminiSoundEnabled
+  const grokSoundEnabledRef = useRef(grokSoundEnabled)
+  grokSoundEnabledRef.current = grokSoundEnabled
   const opencodeSoundEnabledRef = useRef(opencodeSoundEnabled)
   opencodeSoundEnabledRef.current = opencodeSoundEnabled
   const hermesSoundEnabledRef = useRef(hermesSoundEnabled)
@@ -2369,17 +2380,18 @@ export default function Mini() {
   enableClaudeDesktopRef.current = enableClaudeDesktop
   useEffect(() => {
     if (appMode !== 'coding') return
-    if (!(enableClaudeCode || enableClaudeDesktop || enableCodex || enableCursor || enableGemini || enableOpencode || enableHermes)) return
+    if (!(enableClaudeCode || enableClaudeDesktop || enableCodex || enableCursor || enableGemini || enableGrok || enableOpencode || enableHermes)) return
     const unlisten = listen('claude-task-complete', (ev: any) => {
       const currentSession = claudeSessionsRef.current.find((s) => s.sessionId === ev.payload?.sessionId)
       const isCursor = ev.payload?.source === 'cursor' || currentSession?.source === 'cursor'
       const isCodex = ev.payload?.source === 'codex' || currentSession?.source === 'codex'
       const isGemini = ev.payload?.source === 'gemini' || currentSession?.source === 'gemini'
+      const isGrok = ev.payload?.source === 'grok' || currentSession?.source === 'grok'
       const isOpencode = ev.payload?.source === 'opencode' || currentSession?.source === 'opencode'
       const isHermes = ev.payload?.source === 'hermes' || currentSession?.source === 'hermes'
       const hostTerminal = ev.payload?.hostTerminal || currentSession?.hostTerminal
-      const isClaudeDesktop = !isCursor && !isCodex && !isGemini && !isOpencode && !isHermes && hostTerminal === 'Claude Desktop'
-      const isClaudeCli = !isCursor && !isCodex && !isGemini && !isOpencode && !isHermes && !isClaudeDesktop
+      const isClaudeDesktop = !isCursor && !isCodex && !isGemini && !isGrok && !isOpencode && !isHermes && hostTerminal === 'Claude Desktop'
+      const isClaudeCli = !isCursor && !isCodex && !isGemini && !isGrok && !isOpencode && !isHermes && !isClaudeDesktop
       // Drop the event entirely if the matching listener toggle is off, so
       // muted streams never trigger auto-expand or completion popups either.
       if (isClaudeDesktop && !enableClaudeDesktopRef.current) return
@@ -2398,7 +2410,19 @@ export default function Mini() {
           expandFnRef.current()
         }
       }
-      const shouldSound = isCursor ? cursorSoundEnabledRef.current : isCodex ? codexSoundEnabledRef.current : isGemini ? geminiSoundEnabledRef.current : isOpencode ? opencodeSoundEnabledRef.current : isHermes ? hermesSoundEnabledRef.current : soundEnabledRef.current
+      const shouldSound = isCursor
+        ? cursorSoundEnabledRef.current
+        : isCodex
+          ? codexSoundEnabledRef.current
+          : isGemini
+            ? geminiSoundEnabledRef.current
+            : isGrok
+              ? grokSoundEnabledRef.current
+              : isOpencode
+                ? opencodeSoundEnabledRef.current
+                : isHermes
+                  ? hermesSoundEnabledRef.current
+                  : soundEnabledRef.current
       if (!shouldSound) return
       if (ev.payload?.waiting && !waitingSoundRef.current) return
       if (notifySoundRef.current === 'manbo') {
@@ -2410,7 +2434,7 @@ export default function Mini() {
     return () => {
       unlisten.then((fn) => fn())
     }
-  }, [enableClaudeCode, enableClaudeDesktop, enableCodex, enableCursor, enableGemini, enableOpencode, enableHermes, appMode])
+  }, [enableClaudeCode, enableClaudeDesktop, enableCodex, enableCursor, enableGemini, enableGrok, enableOpencode, enableHermes, appMode])
 
   // Fetch OpenClaw session messages when selected
   useEffect(() => {
@@ -2513,6 +2537,7 @@ export default function Mini() {
     if (cs.source === 'cursor') return enableCursor
     if (cs.source === 'codex') return enableCodex
     if (cs.source === 'gemini') return enableGemini
+    if (cs.source === 'grok') return enableGrok
     if (cs.source === 'opencode') return enableOpencode
     if (cs.source === 'hermes') return enableHermes
     const isDesktop = cs.hostTerminal === 'Claude Desktop'
@@ -3480,6 +3505,8 @@ export default function Mini() {
           setEnableCursor(cur !== false)
           const gem = await store.get('enable_gemini')
           setEnableGemini(gem !== false)
+          const grk = await store.get('enable_grok')
+          setEnableGrok(grk !== false)
           const oc = await store.get('enable_opencode')
           setEnableOpencode(oc !== false)
           const hcn = await store.get('hermes_connections') as { id: string; type: 'local' | 'remote'; host?: string; user?: string }[] | null
@@ -3790,6 +3817,8 @@ export default function Mini() {
         setEnableCursor(cur !== false)
         const gem = await store.get('enable_gemini')
         setEnableGemini(gem !== false)
+        const grk = await store.get('enable_grok')
+        setEnableGrok(grk !== false)
         const oc = await store.get('enable_opencode')
         setEnableOpencode(oc !== false)
         const hcn2 = await store.get('hermes_connections') as { id: string; type: 'local' | 'remote'; host?: string; user?: string }[] | null
@@ -4937,6 +4966,7 @@ export default function Mini() {
                                 ...(enableCodex ? ['Codex'] : []),
                                 ...(enableCursor ? ['Cursor'] : []),
                                 ...(enableGemini ? ['Gemini'] : []),
+                                ...(enableGrok ? ['Grok'] : []),
                                 ...(enableOpencode ? ['opencode'] : []),
                                 ...(enableHermes ? ['Hermes'] : []),
                               ]
@@ -5178,11 +5208,12 @@ export default function Mini() {
                                 const isCursorSource = cs.source === 'cursor'
                                 const isCodexSource = cs.source === 'codex'
                                 const isGeminiSource = cs.source === 'gemini'
+                                const isGrokSource = cs.source === 'grok'
                                 const isOpencodeSource = cs.source === 'opencode'
                                 const isHermesSource = cs.source === 'hermes'
                                 const isRemoteHermes = isHermesSource && cs.sessionId?.startsWith('ssh:')
-                                const sourceLabel = isCursorSource ? 'Cursor' : isCodexSource ? 'Codex' : isGeminiSource ? 'Gemini' : isOpencodeSource ? 'opencode' : isHermesSource ? 'Hermes' : 'Claude'
-                                const sourceBadgeClass = isCursorSource ? 'bg-[#1a2f3f] text-[#5eb5f7]' : isCodexSource ? 'bg-[#1d2f26] text-[#6dd29c]' : isGeminiSource ? 'bg-[#1d2736] text-[#8ab4f8]' : isOpencodeSource ? 'bg-[#2a2616] text-[#e6c07b]' : isHermesSource ? 'bg-[#2d1f3f] text-[#c084fc]' : 'bg-[#3f211d] text-[#e87a65]'
+                                const sourceLabel = isCursorSource ? 'Cursor' : isCodexSource ? 'Codex' : isGeminiSource ? 'Gemini' : isGrokSource ? 'Grok' : isOpencodeSource ? 'opencode' : isHermesSource ? 'Hermes' : 'Claude'
+                                const sourceBadgeClass = isCursorSource ? 'bg-[#1a2f3f] text-[#5eb5f7]' : isCodexSource ? 'bg-[#1d2f26] text-[#6dd29c]' : isGeminiSource ? 'bg-[#1d2736] text-[#8ab4f8]' : isGrokSource ? 'bg-[#1a1f2e] text-[#a5b4fc]' : isOpencodeSource ? 'bg-[#2a2616] text-[#e6c07b]' : isHermesSource ? 'bg-[#2d1f3f] text-[#c084fc]' : 'bg-[#3f211d] text-[#e87a65]'
                                 const openClaudeDetail = () => {
                                   setSelectedAgentId(null)
                                   setSelectedSessionKey(null)
@@ -5224,7 +5255,7 @@ export default function Mini() {
                                         }
                                         return
                                       }
-                                      if (!isWaiting || isGeminiSource || isOpencodeSource) {
+                                      if (!isWaiting || isGeminiSource || isGrokSource || isOpencodeSource) {
                                         if (cs.source === 'cursor') {
                                           invoke('focus_cursor_terminal', { sessionId: cs.sessionId }).catch((err: unknown) => console.warn('focus cursor failed:', err))
                                         } else {
@@ -5232,7 +5263,7 @@ export default function Mini() {
                                         }
                                       }
                                     }}
-                                    className={`group hover:bg-white/[0.04] transition-colors ${(!isWaiting || isGeminiSource || isOpencodeSource || isHermesSource) ? 'cursor-pointer' : ''}`}
+                                    className={`group hover:bg-white/[0.04] transition-colors ${(!isWaiting || isGeminiSource || isGrokSource || isOpencodeSource || isHermesSource) ? 'cursor-pointer' : ''}`}
                                     style={{ padding: '10px 16px' }}
                                   >
                                     <div className="flex min-w-0 w-full items-center gap-3">
@@ -5453,7 +5484,7 @@ export default function Mini() {
                                             // Codex / Gemini approval should be made in their own UI.
                                             // oc-claw only surfaces a reminder and a jump action
                                             // so the user can approve there.
-                                            if (cs.source === 'codex' || cs.source === 'gemini' || cs.source === 'opencode' || cs.source === 'hermes') {
+                                            if (cs.source === 'codex' || cs.source === 'gemini' || cs.source === 'grok' || cs.source === 'opencode' || cs.source === 'hermes') {
                                               const hermesPlatLabel = (() => {
                                                 if (cs.source !== 'hermes' || !cs.platform) return ''
                                                 const p = (cs.platform || '').toLowerCase()
@@ -5463,8 +5494,8 @@ export default function Mini() {
                                                 if (p.includes('slack')) return 'Slack'
                                                 return ''
                                               })()
-                                              const isWinGemini = isWindowsPlatform && cs.source === 'gemini'
-                                              if (isWinGemini) {
+                                              const isWinTerminalAgent = isWindowsPlatform && (cs.source === 'gemini' || cs.source === 'grok')
+                                              if (isWinTerminalAgent) {
                                                 return (
                                                   <span className="text-[11px] text-white/40 text-center py-1">
                                                     {t('mini.goToTerminal', 'Please approve in the terminal')}
@@ -5475,6 +5506,8 @@ export default function Mini() {
                                                 ? (hermesPlatLabel ? t('mini.viewInHermes', 'Go to Hermes').replace('Hermes', hermesPlatLabel) : t('mini.viewInHermes', 'Go to Hermes'))
                                                 : cs.source === 'gemini'
                                                 ? t('mini.viewInGemini', '前往 Gemini')
+                                                : cs.source === 'grok'
+                                                ? t('mini.viewInGrok', '前往 Grok')
                                                 : cs.source === 'opencode'
                                                 ? t('mini.viewInOpencode', '前往 opencode')
                                                 : t('mini.viewInCodex', '前往 Codex')
@@ -5617,7 +5650,7 @@ export default function Mini() {
                                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-900/50 text-emerald-400 shrink-0 ml-2">{t('mini.done', '完成')}</span>
                                         </div>
                                         <div className="px-3 py-2 max-h-[160px] overflow-y-auto scrollbar-thin text-[12px] text-slate-400 leading-[1.6] markdown-content">
-                                          {(cs.source === 'cursor' || cs.source === 'codex' || cs.source === 'gemini' || cs.source === 'opencode') && cs.lastResponse === '✓' ? (
+                                          {(cs.source === 'cursor' || cs.source === 'codex' || cs.source === 'gemini' || cs.source === 'grok' || cs.source === 'opencode') && cs.lastResponse === '✓' ? (
                                             <p>
                                               {cs.source === 'codex'
                                                 ? t('mini.codeDone', 'Code has finished working. Click to view.')
@@ -5625,6 +5658,8 @@ export default function Mini() {
                                                   ? (isWindowsPlatform
                                                       ? t('mini.geminiDoneNoJump', 'Gemini has finished working.')
                                                       : t('mini.geminiDone', 'Gemini has finished working. Click to view.'))
+                                                  : cs.source === 'grok'
+                                                    ? t('mini.grokDone', 'Grok has finished working. Click to view.')
                                                   : cs.source === 'opencode'
                                                     ? t('mini.opencodeDone', 'opencode has finished working. Click to view.')
                                                     : t('mini.cursorDone', 'Cursor has finished working. Click to view.')}
@@ -5880,6 +5915,7 @@ export default function Mini() {
                               ...(enableCodex ? ['Codex'] : []),
                               ...(enableCursor ? ['Cursor'] : []),
                               ...(enableGemini ? ['Gemini'] : []),
+                              ...(enableGrok ? ['Grok'] : []),
                               ...(enableOpencode ? ['opencode'] : []),
                               ...(enableHermes ? ['Hermes'] : []),
                             ]
@@ -6375,6 +6411,13 @@ export default function Mini() {
                           setGeminiSoundEnabled(v)
                           const store = await getStore()
                           await store.set('gemini_sound_enabled', v)
+                          await store.save()
+                        }}
+                        grokSoundEnabled={grokSoundEnabled}
+                        onToggleGrokSoundEnabled={async (v) => {
+                          setGrokSoundEnabled(v)
+                          const store = await getStore()
+                          await store.set('grok_sound_enabled', v)
                           await store.save()
                         }}
                         opencodeSoundEnabled={opencodeSoundEnabled}
