@@ -12406,6 +12406,7 @@ export CC_PID=$PPID
 # currently focused, and the resulting terminal_id pollutes the session so
 # `jump_to_claude_terminal` would surface Ghostty instead of Claude.app.
 _PARENT_EXE=$(ps -p $PPID -o comm= 2>/dev/null)
+export _PARENT_EXE
 case "$_PARENT_EXE" in
     *Claude-3p*|*/Applications/Claude.app/*)
         GHOSTTY_TID=""
@@ -12431,69 +12432,98 @@ try:
 except:
     sys.exit(0)
 
-hook_event = input_data.get('hook_event_name', '')
+# Accept Claude snake_case AND Grok camelCase (Grok loads ~/.claude hooks).
+hook_event = (
+    input_data.get('hook_event_name')
+    or input_data.get('hookEventName')
+    or input_data.get('event')
+    or ''
+)
 
 status_map = {
     'UserPromptSubmit': 'processing',
+    'user_prompt_submit': 'processing',
     'PreCompact': 'compacting',
+    'pre_compact': 'compacting',
     'SessionStart': 'waiting_for_input',
+    'session_start': 'waiting_for_input',
     'SessionEnd': 'ended',
+    'session_end': 'ended',
     'PreToolUse': 'running_tool',
+    'pre_tool_use': 'running_tool',
     'PostToolUse': 'processing',
+    'post_tool_use': 'processing',
     'PermissionRequest': 'waiting_for_input',
     'Stop': 'waiting_for_input',
+    'stop': 'waiting_for_input',
     'SubagentStop': 'waiting_for_input',
+    'subagent_stop': 'waiting_for_input',
 }
 
+# Detect Grok Build: env vars Grok injects, camelCase payload shape, or parent exe.
+_parent = os.environ.get('_PARENT_EXE', '') or ''
+_is_grok = bool(
+    os.environ.get('GROK_SESSION_ID')
+    or os.environ.get('GROK_HOOK_EVENT')
+    or input_data.get('hookEventName') is not None
+    or input_data.get('workspaceRoot') is not None
+    or input_data.get('toolName') is not None
+    or 'grok' in _parent.lower()
+)
+
 output = {
-    'sessionId': input_data.get('session_id', ''),
-    'cwd': input_data.get('cwd', ''),
+    'sessionId': input_data.get('session_id') or input_data.get('sessionId') or '',
+    'cwd': input_data.get('cwd') or input_data.get('workspaceRoot') or input_data.get('workspace_root') or '',
     'event': hook_event,
     'claudeStatus': input_data.get('status', status_map.get(hook_event, 'unknown')),
     'interactive': os.environ.get('OOCLAW_INTERACTIVE', 'true') == 'true',
     'pid': int(os.environ.get('CC_PID', '0')) or None,
 }
+if _is_grok:
+    output['source'] = 'grok'
 
 # Ghostty terminal ID for precise tab jumping
 _tid = os.environ.get('GHOSTTY_TID', '')
 if _tid:
     output['terminalId'] = _tid
 
-if hook_event == 'UserPromptSubmit':
-    prompt = input_data.get('prompt', '')
+if hook_event in ('UserPromptSubmit', 'user_prompt_submit'):
+    prompt = input_data.get('prompt') or input_data.get('userPrompt') or input_data.get('user_prompt') or ''
     if prompt:
-        output['userPrompt'] = prompt[:200]
+        output['userPrompt'] = str(prompt)[:200]
 
-tool = input_data.get('tool_name', '')
+tool = input_data.get('tool_name') or input_data.get('toolName') or input_data.get('tool') or ''
 if tool:
     output['tool'] = tool
 
-tool_input = input_data.get('tool_input', {})
+tool_input = input_data.get('tool_input') or input_data.get('toolInput') or {}
 if tool_input:
     # For Write/Edit, build a slim JSON with complete structure so the
     # frontend can parse it and show file name + numbered code lines.
-    if tool in ('Write', 'Edit'):
+    if tool in ('Write', 'Edit', 'search_replace', 'write'):
         slim = {}
-        if tool_input.get('file_path'):
-            slim['file_path'] = tool_input['file_path']
-        c = tool_input.get('content') or tool_input.get('new_string') or tool_input.get('old_string') or ''
-        if c:
-            slim['content'] = c[:5000]
+        if isinstance(tool_input, dict):
+            if tool_input.get('file_path') or tool_input.get('path'):
+                slim['file_path'] = tool_input.get('file_path') or tool_input.get('path')
+            c = tool_input.get('content') or tool_input.get('new_string') or tool_input.get('old_string') or tool_input.get('new_string') or ''
+            if c:
+                slim['content'] = c[:5000]
         output['toolInput'] = json.dumps(slim)
-    elif tool == 'Bash':
+    elif tool in ('Bash', 'run_terminal_command'):
         slim = {}
-        if tool_input.get('command'):
-            slim['command'] = tool_input['command'][:500]
-        if tool_input.get('description'):
-            slim['description'] = tool_input['description'][:200]
+        if isinstance(tool_input, dict):
+            if tool_input.get('command'):
+                slim['command'] = tool_input['command'][:500]
+            if tool_input.get('description'):
+                slim['description'] = tool_input['description'][:200]
         output['toolInput'] = json.dumps(slim)
     else:
         output['toolInput'] = json.dumps(tool_input)[:300]
 
-if hook_event == 'Stop':
-    msg = input_data.get('last_assistant_message', '')
+if hook_event in ('Stop', 'stop'):
+    msg = input_data.get('last_assistant_message') or input_data.get('lastAssistantMessage') or input_data.get('lastResponse') or ''
     if msg:
-        output['lastResponse'] = msg[:2000]
+        output['lastResponse'] = str(msg)[:2000]
 
 if hook_event == 'PermissionRequest':
     output['permission_suggestions'] = input_data.get('permission_suggestions', [])
@@ -12547,7 +12577,11 @@ except:
 try {
     $raw = [Console]::In.ReadToEnd()
     if ([string]::IsNullOrWhiteSpace($raw)) { exit 0 }
-    # Walk the parent chain to detect CC Desktop and capture the CC CLI PID.
+    # Walk the parent chain to detect:
+    # - CC Desktop / CC CLI PID
+    # - Grok Build (xAI): Grok loads ~/.claude hooks via Claude Code compatibility,
+    #   so those events also arrive here. Tag them source=grok so the UI badge
+    #   is not stuck on "Claude".
     # The hook is invoked as: powershell <- bash <- claude.exe (CLI) <- [optional] claude.exe (Electron desktop in WindowsApps).
     # CC Desktop bundles its CLI under a `claude-3p\claude-code` directory,
     # and the desktop Electron app lives in `WindowsApps\...\claude.exe`.
@@ -12556,6 +12590,8 @@ try {
     # checks (and a deeper parent walk via Win32) to clear stale sessions.
     $ccDesktop = $false
     $ccPid = 0
+    $isGrok = $false
+    $grokPid = 0
     try {
         $current = $PID
         for ($i = 0; $i -lt 10; $i++) {
@@ -12567,18 +12603,45 @@ try {
             if (-not $parent) { break }
             $exe = ''
             if ($parent.ExecutablePath) { $exe = $parent.ExecutablePath.ToLower() }
-            if ($exe) {
+            $name = ''
+            if ($parent.Name) { $name = $parent.Name.ToLower() }
+            if ($exe -or $name) {
                 if ($exe.Contains('claude-3p')) { $ccDesktop = $true }
                 if ($exe.Contains('windowsapps') -and $exe.EndsWith('\claude.exe')) { $ccDesktop = $true }
                 if ($ccPid -eq 0 -and $exe.EndsWith('\claude.exe')) { $ccPid = [int]$parent.ProcessId }
+                # grok.exe / grok binary (Grok Build CLI)
+                if (-not $isGrok -and (
+                    $name -eq 'grok.exe' -or $name -eq 'grok' -or
+                    $exe.EndsWith('\grok.exe') -or $exe.EndsWith('/grok') -or
+                    $exe.Contains('\.grok\') -or $exe.Contains('/.grok/')
+                )) {
+                    $isGrok = $true
+                    $grokPid = [int]$parent.ProcessId
+                }
             }
             $current = $parentId
         }
     } catch {}
+    # Grok payloads use camelCase (hookEventName / workspaceRoot / toolName).
+    # Even if parent-walk misses the binary, treat that shape as Grok.
+    if (-not $isGrok -and (
+        $raw -match '"hookEventName"' -or
+        $raw -match '"workspaceRoot"' -or
+        $raw -match '"toolName"' -or
+        $env:GROK_SESSION_ID -or
+        $env:GROK_HOOK_EVENT
+    )) {
+        $isGrok = $true
+    }
     if ($raw.StartsWith('{')) {
         $prefix = '{'
-        if ($ccPid -ne 0) { $prefix += '"pid":' + $ccPid + ',' }
-        if ($ccDesktop) { $prefix += '"host":"claude_desktop",' }
+        if ($isGrok) {
+            $prefix += '"source":"grok",'
+            if ($grokPid -ne 0) { $prefix += '"pid":' + $grokPid + ',' }
+        } else {
+            if ($ccPid -ne 0) { $prefix += '"pid":' + $ccPid + ',' }
+            if ($ccDesktop) { $prefix += '"host":"claude_desktop",' }
+        }
         if ($prefix.Length -gt 1) { $raw = $prefix + $raw.Substring(1) }
     }
     $isPermission = $raw -match '"hook_event_name"\s*:\s*"PermissionRequest"'
@@ -13142,6 +13205,118 @@ fn is_codex_internal_utility_session(session: &ClaudeSession) -> bool {
         || last_lower.starts_with("# memory")
 }
 
+/// Whether a hook payload looks like it came from Grok Build rather than Claude Code.
+/// Grok loads `~/.claude` hooks for Claude compatibility, so events often arrive on
+/// the Claude socket without an explicit source tag — reclassify them so the UI
+/// badge shows "Grok" instead of "Claude".
+fn looks_like_grok_event(event: &serde_json::Value) -> bool {
+    if event.get("source").and_then(|v| v.as_str()) == Some("grok") {
+        return true;
+    }
+    // Grok's native envelope is camelCase; Claude Code uses snake_case.
+    if event.get("hookEventName").is_some()
+        || event.get("workspaceRoot").is_some()
+        || event.get("toolName").is_some()
+        || event.get("lastAssistantMessage").is_some()
+    {
+        return true;
+    }
+    let tool = event
+        .get("tool")
+        .or_else(|| event.get("tool_name"))
+        .or_else(|| event.get("toolName"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    // Grok-native tool names (snake_case). Claude Code uses PascalCase (Bash, Read, …).
+    const GROK_TOOLS: &[&str] = &[
+        "run_terminal_command",
+        "read_file",
+        "search_replace",
+        "list_dir",
+        "web_search",
+        "web_fetch",
+        "open_page",
+        "open_page_with_find",
+        "spawn_subagent",
+        "kill_command_or_subagent",
+        "get_command_or_subagent_output",
+        "todo_write",
+        "use_tool",
+        "search_tool",
+        "workflow",
+        "monitor",
+        "image_gen",
+        "image_edit",
+        "ask_user_question",
+        "enter_plan_mode",
+        "exit_plan_mode",
+        "scheduler_create",
+        "scheduler_delete",
+        "scheduler_list",
+        "x_keyword_search",
+        "x_semantic_search",
+        "x_user_search",
+        "x_thread_fetch",
+    ];
+    if GROK_TOOLS.iter().any(|t| *t == tool) {
+        return true;
+    }
+    // PID path contains "grok" (Windows/macOS).
+    if let Some(pid) = event.get("pid").and_then(|v| v.as_u64()) {
+        if process_exe_looks_like_grok(pid as u32) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn process_exe_looks_like_grok(pid: u32) -> bool {
+    get_process_exe_path(pid)
+        .map(|p| {
+            let l = p.to_ascii_lowercase();
+            l.ends_with("\\grok.exe")
+                || l.ends_with("/grok.exe")
+                || l.contains("\\grok\\")
+                || l.contains("/.grok/")
+                || l.contains("\\grok.")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn process_exe_looks_like_grok(pid: u32) -> bool {
+    // Best-effort: read /proc/<pid>/comm or ps. Keep cheap — failure is fine.
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{}/comm", pid)) {
+            if comm.trim().eq_ignore_ascii_case("grok") {
+                return true;
+            }
+        }
+        if let Ok(exe) = std::fs::read_link(format!("/proc/{}/exe", pid)) {
+            let s = exe.to_string_lossy().to_ascii_lowercase();
+            if s.ends_with("/grok") || s.contains("/.grok/") {
+                return true;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+        {
+            let comm = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+            if comm == "grok" || comm.ends_with("/grok") {
+                return true;
+            }
+        }
+    }
+    let _ = pid;
+    false
+}
+
 /// Process a Claude hook event (shared logic between Unix socket and TCP server).
 /// Returns Some((session_id, hook_event)) if the event needs further handling
 /// (e.g. PermissionRequest requires blocking the connection for a response).
@@ -13341,11 +13516,16 @@ fn process_claude_event(
                 pending_agents = 0;
                 stop_was_interrupted = false;
             } else {
-                // Determine source: explicit override from socket server, or from JSON, or default "cc"
-                let source = source_override
+                // Determine source: explicit override from socket server, or from JSON, or default "cc".
+                // Grok Build may fire Claude-compat hooks (arriving on the CC socket with no source);
+                // reclassify those so the badge shows Grok, not Claude.
+                let mut source = source_override
                     .map(|s| s.to_string())
                     .or_else(|| event.get("source").and_then(|v| v.as_str()).map(|s| s.to_string()))
                     .unwrap_or_else(|| "cc".to_string());
+                if source == "cc" && looks_like_grok_event(&event) {
+                    source = "grok".to_string();
+                }
                 let session = sessions.entry(session_id.clone()).or_insert_with(|| ClaudeSession {
                     session_id: session_id.clone(),
                     cwd: String::new(),
