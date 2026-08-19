@@ -96,7 +96,7 @@ MIT
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=rainnoon/oc-claw&type=Date)](https://star-history.com/#rainnoon/oc-claw&Date)
+[![Star History Chart](https://star-history.dera.page/svg?repos=rainnoon/oc-claw&type=Date)](https://star-history.dera.page/#rainnoon/oc-claw&Date)
 
 ---
 
