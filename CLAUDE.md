@@ -210,7 +210,7 @@ Mini.tsx has multiple polling loops (`fetchAgents` 5s, `pollHealth` 1s, `fetchAl
 
 When modifying the macOS update flow, keep these rules in mind:
 
-1. **The app no longer checks GitHub Releases directly.** `check_for_update()` in `frontend/src-tauri/src/lib.rs` reads a website-managed manifest instead. In dev it uses `http://[::1]:4321/update/latest.json`; in production it uses `https://www.oc-claw.ai/update/latest.json`.
+1. **The app no longer checks GitHub Releases directly.** `check_for_update()` in `frontend/src-tauri/src/lib.rs` reads a website-managed manifest instead. In dev it uses `http://[::1]:4321/update/latest.json`; in production it uses `https://www.oc-claw.com/update/latest.json`.
 2. **The website manifest is the release gate.** `website/public/update/latest.json` controls which version the app sees and which DMG it downloads. Do not assume the latest GitHub Release should automatically be offered to users.
 3. **The website download button is a separate lever.** `website/src/components/Hero.astro` can intentionally stay on an older DMG while `latest.json` points somewhere else during staged rollouts or updater testing. Do not silently “sync” them unless the user explicitly wants that.
 4. **Dev update checks must bypass system proxies.** On macOS, localhost requests can be forwarded through the system proxy and return `502`. The dev update client in Rust must keep using `no_proxy()` for local manifest checks.
@@ -234,7 +234,7 @@ When cutting a new release (e.g. v1.6.1):
 4. **Update website manifests** (three places):
    - `website/public/update/latest.json` — update `version` and `url` for each platform. This controls in-app update detection.
    - `website/src/components/Hero.astro` — update the Windows download URL in the `<script>` block (the `btn.setAttribute('href', ...)` line). The macOS URL is in the `<a>` tag's `href` attribute.
-5. **Commit & push** the website changes, then deploy the website so `oc-claw.ai/update/latest.json` serves the new version.
+5. **Commit & push** the website changes, then deploy the website so `oc-claw.com/update/latest.json` serves the new version.
 
 Key files:
 - Version: `frontend/src-tauri/tauri.conf.json`

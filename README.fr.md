@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">OC-Claw</h1>
 <p align="center">
-  <a href="https://www.oc-claw.ai"><img src="https://img.shields.io/badge/Télécharger_depuis-oc--claw.ai-8A2BE2?style=for-the-badge" alt="Download" /></a>
+  <a href="https://www.oc-claw.com"><img src="https://img.shields.io/badge/Télécharger_depuis-oc--claw.com-8A2BE2?style=for-the-badge" alt="Download" /></a>
 </p>
 <p align="center">
   <a href="https://www.producthunt.com/products/oc-claw?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oc-claw" target="_blank" rel="noopener noreferrer"><img alt="OC-Claw - A desktop pet that monitors your AI coding agents  | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1173374&amp;theme=light&amp;t=1781683113675"></a>

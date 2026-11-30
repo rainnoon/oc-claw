@@ -11260,7 +11260,7 @@ async fn check_for_update(app: tauri::AppHandle, lang: Option<String>) -> Result
     let update_url = if cfg!(debug_assertions) {
         "http://[::1]:4321/update/latest.json"
     } else {
-        "https://www.oc-claw.ai/update/latest.json"
+        "https://www.oc-claw.com/update/latest.json"
     };
     log::info!("[update] checking {} (current={})", update_url, current);
     let mut client_builder = reqwest::Client::builder()
@@ -11383,6 +11383,25 @@ fn emit_update_progress(
 async fn run_update(app: tauri::AppHandle, dmg_url: String) -> Result<(), String> {
     if dmg_url.is_empty() {
         return Err("No download URL provided".to_string());
+    }
+    // Enforce a strict download URL allowlist so that even if the update manifest
+    // domain or website is ever compromised or expires, the updater will refuse
+    // to download installers from anything outside this repository's GitHub Releases.
+    let parsed_url = reqwest::Url::parse(&dmg_url)
+        .map_err(|e| format!("Invalid download URL: {e}"))?;
+    let is_trusted_release_url = parsed_url.scheme() == "https"
+        && parsed_url.host_str() == Some("github.com")
+        && parsed_url.port().is_none()
+        && parsed_url.username().is_empty()
+        && parsed_url.password().is_none()
+        && parsed_url.path().starts_with("/rainnoon/oc-claw/releases/download/")
+        && !parsed_url.path().contains("..");
+    let is_dev_local_url = cfg!(debug_assertions)
+        && matches!(parsed_url.scheme(), "http" | "https")
+        && matches!(parsed_url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if !is_trusted_release_url && !is_dev_local_url {
+        log::warn!("[update] rejected untrusted download URL: {}", dmg_url);
+        return Err("Untrusted update download URL".to_string());
     }
     let client = reqwest::Client::builder()
         .user_agent("oc-claw-updater")
