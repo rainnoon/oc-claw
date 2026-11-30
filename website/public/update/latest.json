@@ -1,15 +1,15 @@
 {
   "platforms": {
     "macos": {
-      "version": "1.8.6",
-      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.6/oc-claw_1.8.6_aarch64.dmg",
+      "version": "1.8.7",
+      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.7/oc-claw_1.8.7_aarch64.dmg",
       "notes_i18n": {
-        "zh": "新增 opencode 集成与 Windows 端 Codex 支持；多看板娘模式；多项稳定性修复",
-        "en": "opencode integration and Codex on Windows; multi-mascot mode; various stability fixes",
-        "ja": "opencode 統合と Windows での Codex 対応、マルチマスコットモード、各種安定性の修正",
-        "ko": "opencode 통합 및 Windows Codex 지원, 멀티 마스코트 모드, 다양한 안정성 수정",
-        "es": "Integración de opencode y Codex en Windows; modo multi-mascota; varias correcciones de estabilidad",
-        "fr": "Intégration d'opencode et Codex sur Windows ; mode multi-mascotte ; diverses corrections de stabilité"
+        "zh": "⚠️ 重要必升版本：旧更新通道即将停用，不升级后续存在断更及安全风险\n官网与更新服务迁移至 oc-claw.com，并新增 GitHub 官方源安全校验\n新增支持拖拽调整桌宠大小",
+        "en": "⚠️ Important update required: the legacy update channel is retiring soon; staying on older versions risks missed updates and security issues\nMigrated the official website and update service to oc-claw.com with strict GitHub Release source verification\nAdded a drag handle to freely resize your desktop pet",
+        "ja": "⚠️ 重要な必須アップデート：旧アップデート経路はまもなく終了するため、未更新のままでは今後の更新停止やセキュリティリスクがあります\n公式サイトと更新サービスを oc-claw.com へ移行し、公式 GitHub Release ソース検証を追加\nデスクトップペットをドラッグで自由にリサイズできる機能を追加",
+        "ko": "⚠️ 중요 필수 업데이트: 기존 업데이트 채널이 곧 종료되므로, 업데이트하지 않으면 향후 업데이트 중단 및 보안 위험이 있을 수 있습니다\n공식 웹사이트와 업데이트 서비스를 oc-claw.com으로 이전하고 GitHub 공식 릴리스 소스 검증을 추가했습니다\n드래그로 데스크톱 펫 크기를 자유롭게 조절하는 기능을 추가했습니다",
+        "es": "⚠️ Actualización importante: el canal de actualizaciones anterior se retirará pronto; no actualizar puede causar pérdida de actualizaciones y riesgos de seguridad\nSitio web y servicio de actualizaciones migrados a oc-claw.com con verificación estricta de fuentes oficiales de GitHub Releases\nAhora puedes cambiar el tamaño de tu mascota de escritorio arrastrando el control",
+        "fr": "⚠️ Mise à jour importante requise : l'ancien canal de mise à jour sera bientôt arrêté ; ne pas mettre à jour comporte des risques de sécurité et d'interruption des mises à jour\nSite officiel et service de mise à jour migrés vers oc-claw.com avec vérification stricte des sources GitHub Releases\nAjout d'une poignée permettant de redimensionner librement votre compagnon de bureau"
       }
     },
     "windows": {
