@@ -1,15 +1,15 @@
 {
   "platforms": {
     "macos": {
-      "version": "1.8.7",
-      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.7/oc-claw_1.8.7_aarch64.dmg",
+      "version": "1.8.8",
+      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.8/oc-claw_1.8.8_aarch64.dmg",
       "notes_i18n": {
-        "zh": "⚠️ 重要必升版本：旧更新通道即将停用，不升级后续存在断更及安全风险\n官网与更新服务迁移至 oc-claw.com，并新增 GitHub 官方源安全校验\n新增支持拖拽调整桌宠大小",
-        "en": "⚠️ Important update required: the legacy update channel is retiring soon; staying on older versions risks missed updates and security issues\nMigrated the official website and update service to oc-claw.com with strict GitHub Release source verification\nAdded a drag handle to freely resize your desktop pet",
-        "ja": "⚠️ 重要な必須アップデート：旧アップデート経路はまもなく終了するため、未更新のままでは今後の更新停止やセキュリティリスクがあります\n公式サイトと更新サービスを oc-claw.com へ移行し、公式 GitHub Release ソース検証を追加\nデスクトップペットをドラッグで自由にリサイズできる機能を追加",
-        "ko": "⚠️ 중요 필수 업데이트: 기존 업데이트 채널이 곧 종료되므로, 업데이트하지 않으면 향후 업데이트 중단 및 보안 위험이 있을 수 있습니다\n공식 웹사이트와 업데이트 서비스를 oc-claw.com으로 이전하고 GitHub 공식 릴리스 소스 검증을 추가했습니다\n드래그로 데스크톱 펫 크기를 자유롭게 조절하는 기능을 추가했습니다",
-        "es": "⚠️ Actualización importante: el canal de actualizaciones anterior se retirará pronto; no actualizar puede causar pérdida de actualizaciones y riesgos de seguridad\nSitio web y servicio de actualizaciones migrados a oc-claw.com con verificación estricta de fuentes oficiales de GitHub Releases\nAhora puedes cambiar el tamaño de tu mascota de escritorio arrastrando el control",
-        "fr": "⚠️ Mise à jour importante requise : l'ancien canal de mise à jour sera bientôt arrêté ; ne pas mettre à jour comporte des risques de sécurité et d'interruption des mises à jour\nSite officiel et service de mise à jour migrés vers oc-claw.com avec vérification stricte des sources GitHub Releases\nAjout d'une poignée permettant de redimensionner librement votre compagnon de bureau"
+        "zh": "移除面板底部旧域名标识，统一品牌展示为 oc–claw\n包含 v1.8.7 全部更新：官网与更新服务迁移至 oc-claw.com、GitHub 官方源安全校验及拖拽调整桌宠大小",
+        "en": "Removed the legacy domain label from the panel footer (now displays oc–claw)\nIncludes all v1.8.7 updates: migration to oc-claw.com, strict GitHub Release source verification, and drag-to-resize pet handle",
+        "ja": "パネル下部の旧ドメイン表記を削除し、表示を oc–claw に統一しました\nv1.8.7 の全更新内容を含みます（oc-claw.com への移行、公式 GitHub Release ソース検証、ドラッグでのサイズ調整）",
+        "ko": "패널 하단의 기존 도메인 표기를 제거하고 oc–claw로 통일했습니다\nv1.8.7의 모든 업데이트 포함 (oc-claw.com 이전, GitHub 공식 릴리스 소스 검증, 드래그 크기 조절)",
+        "es": "Se eliminó la etiqueta del dominio anterior en el pie del panel (ahora muestra oc–claw)\nIncluye todas las mejoras de v1.8.7: migración a oc-claw.com, verificación estricta de GitHub Releases y ajuste de tamaño arrastrando",
+        "fr": "Suppression de l'ancienne mention de domaine en bas du panneau (affiche désormais oc–claw)\nInclut toutes les nouveautés de la v1.8.7 : migration vers oc-claw.com, vérification stricte des sources GitHub Releases et redimensionnement par glisser-déposer"
       }
     },
     "windows": {
