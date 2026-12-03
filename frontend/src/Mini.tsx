@@ -6042,7 +6042,7 @@ export default function Mini() {
                           onClick={() => invoke('open_url', { url: 'https://github.com/rainnoon/oc-claw' })}
                           className="text-[10px] font-black tracking-[0.25em] text-slate-500 uppercase cursor-pointer hover:text-slate-300 transition-colors"
                         >
-                          oc–claw.ai
+                          oc–claw
                         </span>
                       </div>
                     </div>

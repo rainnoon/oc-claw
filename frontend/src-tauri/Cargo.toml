@@ -1,6 +1,6 @@
 [package]
 name = "oc_claw"
-version = "1.8.7"
+version = "1.8.8"
 description = "OpenClaw Desktop Pet"
 authors = ["you"]
 license = "MIT"
