@@ -680,7 +680,7 @@ function HermesSection({ hermesHookStatus, t }: {
   )
 }
 
-export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, onToggleWaitingSound, soundEnabled, onToggleSoundEnabled, codexSoundEnabled, onToggleCodexSoundEnabled, cursorSoundEnabled, onToggleCursorSoundEnabled, geminiSoundEnabled, onToggleGeminiSoundEnabled, opencodeSoundEnabled, onToggleOpencodeSoundEnabled, hermesSoundEnabled, onToggleHermesSoundEnabled, autoCloseCompletion, onToggleAutoCloseCompletion, autoExpandOnTask, onToggleAutoExpandOnTask, islandBg, onChangeIslandBg, bgPos, onChangeBgPos, panelMaxHeight, onChangePanelMaxHeight, hoverDelay, onChangeHoverDelay, largeMascotScale, onChangeLargeMascotScale, appMode, onChangeAppMode, petSfxEnabled, onTogglePetSfxEnabled, petIdleIntervalMin, onChangePetIdleIntervalMin }: { notifySound: 'default' | 'manbo'; onChangeNotifySound: (v: 'default' | 'manbo') => void; waitingSound: boolean; onToggleWaitingSound: (v: boolean) => void; soundEnabled: boolean; onToggleSoundEnabled: (v: boolean) => void; codexSoundEnabled: boolean; onToggleCodexSoundEnabled: (v: boolean) => void; cursorSoundEnabled: boolean; onToggleCursorSoundEnabled: (v: boolean) => void; geminiSoundEnabled: boolean; onToggleGeminiSoundEnabled: (v: boolean) => void; opencodeSoundEnabled: boolean; onToggleOpencodeSoundEnabled: (v: boolean) => void; hermesSoundEnabled: boolean; onToggleHermesSoundEnabled: (v: boolean) => void; autoCloseCompletion: boolean; onToggleAutoCloseCompletion: (v: boolean) => void; autoExpandOnTask: boolean; onToggleAutoExpandOnTask: (v: boolean) => void; islandBg: string; onChangeIslandBg: (v: string) => void; bgPos: { x: number; y: number }; onChangeBgPos: (v: { x: number; y: number }) => void; panelMaxHeight: number; onChangePanelMaxHeight: (v: number) => void; hoverDelay: number; onChangeHoverDelay: (v: number) => void; largeMascotScale: number; onChangeLargeMascotScale: (v: number) => void; appMode?: 'coding' | 'pet' | null; onChangeAppMode?: (v: 'coding' | 'pet') => void; petSfxEnabled?: boolean; onTogglePetSfxEnabled?: (v: boolean) => void; petIdleIntervalMin?: number; onChangePetIdleIntervalMin?: (v: number) => void }) {
+export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, onToggleWaitingSound, soundEnabled, onToggleSoundEnabled, codexSoundEnabled, onToggleCodexSoundEnabled, cursorSoundEnabled, onToggleCursorSoundEnabled, geminiSoundEnabled, onToggleGeminiSoundEnabled, grokSoundEnabled, onToggleGrokSoundEnabled, opencodeSoundEnabled, onToggleOpencodeSoundEnabled, hermesSoundEnabled, onToggleHermesSoundEnabled, autoCloseCompletion, onToggleAutoCloseCompletion, autoExpandOnTask, onToggleAutoExpandOnTask, islandBg, onChangeIslandBg, bgPos, onChangeBgPos, panelMaxHeight, onChangePanelMaxHeight, hoverDelay, onChangeHoverDelay, largeMascotScale, onChangeLargeMascotScale, appMode, onChangeAppMode, petSfxEnabled, onTogglePetSfxEnabled, petIdleIntervalMin, onChangePetIdleIntervalMin }: { notifySound: 'default' | 'manbo'; onChangeNotifySound: (v: 'default' | 'manbo') => void; waitingSound: boolean; onToggleWaitingSound: (v: boolean) => void; soundEnabled: boolean; onToggleSoundEnabled: (v: boolean) => void; codexSoundEnabled: boolean; onToggleCodexSoundEnabled: (v: boolean) => void; cursorSoundEnabled: boolean; onToggleCursorSoundEnabled: (v: boolean) => void; geminiSoundEnabled: boolean; onToggleGeminiSoundEnabled: (v: boolean) => void; grokSoundEnabled: boolean; onToggleGrokSoundEnabled: (v: boolean) => void; opencodeSoundEnabled: boolean; onToggleOpencodeSoundEnabled: (v: boolean) => void; hermesSoundEnabled: boolean; onToggleHermesSoundEnabled: (v: boolean) => void; autoCloseCompletion: boolean; onToggleAutoCloseCompletion: (v: boolean) => void; autoExpandOnTask: boolean; onToggleAutoExpandOnTask: (v: boolean) => void; islandBg: string; onChangeIslandBg: (v: string) => void; bgPos: { x: number; y: number }; onChangeBgPos: (v: { x: number; y: number }) => void; panelMaxHeight: number; onChangePanelMaxHeight: (v: number) => void; hoverDelay: number; onChangeHoverDelay: (v: number) => void; largeMascotScale: number; onChangeLargeMascotScale: (v: number) => void; appMode?: 'coding' | 'pet' | null; onChangeAppMode?: (v: 'coding' | 'pet') => void; petSfxEnabled?: boolean; onTogglePetSfxEnabled?: (v: boolean) => void; petIdleIntervalMin?: number; onChangePetIdleIntervalMin?: (v: number) => void }) {
   const { t, i18n } = useTranslation()
   const [connections, setConnections] = useState<OcConnection[]>([])
   const [enableClaudeCode, setEnableClaudeCode] = useState(true)
@@ -693,6 +693,8 @@ export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, on
   const [cursorHookStatus, setCursorHookStatus] = useState('')
   const [enableGemini, setEnableGemini] = useState(true)
   const [geminiHookStatus, setGeminiHookStatus] = useState('')
+  const [enableGrok, setEnableGrok] = useState(true)
+  const [grokHookStatus, setGrokHookStatus] = useState('')
   const [enableOpencode, setEnableOpencode] = useState(true)
   const [opencodeHookStatus, setOpencodeHookStatus] = useState('')
   const [hermesHookStatus] = useState('')
@@ -760,6 +762,8 @@ export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, on
       if (typeof cur === 'boolean') setEnableCursor(cur)
       const gem = await store.get('enable_gemini')
       if (typeof gem === 'boolean') setEnableGemini(gem)
+      const grk = await store.get('enable_grok')
+      if (typeof grk === 'boolean') setEnableGrok(grk)
       const oc = await store.get('enable_opencode')
       if (typeof oc === 'boolean') setEnableOpencode(oc)
       // Reconcile autostart toggle with the system: the OS-level registration
@@ -958,6 +962,21 @@ export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, on
         setGeminiHookStatus(t('settings.hookInstalled'))
       } catch (e: any) {
         setGeminiHookStatus(`${t('settings.hookFailed')} ${String(e)}`)
+      }
+    }
+  }
+
+  const toggleGrok = async (val: boolean) => {
+    setEnableGrok(val)
+    const store = await getStore()
+    await store.set('enable_grok', val)
+    await store.save()
+    if (val) {
+      try {
+        await invoke('install_grok_hooks')
+        setGrokHookStatus(t('settings.hookInstalled'))
+      } catch (e: any) {
+        setGrokHookStatus(`${t('settings.hookFailed')} ${String(e)}`)
       }
     }
   }
@@ -1204,6 +1223,21 @@ export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, on
         </div>
       </section>
 
+      {/* Grok Build */}
+      <section className="flex flex-col gap-4">
+        <h2 className="text-lg font-medium text-white">Grok Build</h2>
+        <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-hidden">
+          <div className="flex items-center justify-between p-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-white/90">{t('settings.enableGrok', 'Enable Grok Build')}</span>
+              <span className="text-xs text-white/40">{t('settings.enableGrokDesc', 'Monitor local Grok Build (xAI) sessions via Hooks')}</span>
+              {grokHookStatus && <span className="text-xs text-white/30 mt-1">{grokHookStatus}</span>}
+            </div>
+            <Toggle checked={enableGrok} onChange={toggleGrok} />
+          </div>
+        </div>
+      </section>
+
       {/* opencode */}
       <section className="flex flex-col gap-4">
         <h2 className="text-lg font-medium text-white">opencode</h2>
@@ -1400,6 +1434,13 @@ export function SettingsTab({ notifySound, onChangeNotifySound, waitingSound, on
               <span className="text-xs text-white/40">{t('settings.geminiSoundDesc', 'Play sound when Gemini finishes a task')}</span>
             </div>
             <Toggle checked={geminiSoundEnabled} onChange={onToggleGeminiSoundEnabled} />
+          </div>
+          <div className="flex items-center justify-between p-4 border-b border-white/5">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-white/90">{t('settings.grokSound', 'Grok Completion Sound')}</span>
+              <span className="text-xs text-white/40">{t('settings.grokSoundDesc', 'Play sound when Grok Build finishes a task')}</span>
+            </div>
+            <Toggle checked={grokSoundEnabled} onChange={onToggleGrokSoundEnabled} />
           </div>
           <div className="flex items-center justify-between p-4 border-b border-white/5">
             <div className="flex flex-col gap-1">
