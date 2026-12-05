@@ -6790,6 +6790,12 @@ async fn play_sound(name: String) -> Result<(), String> {
 
 // ─── Claude Code session state ───
 
+const MAX_SESSION_TOOL_INPUT_CHARS: usize = 4_096;
+const MAX_SESSION_PROMPT_CHARS: usize = 4_096;
+const MAX_SESSION_RESPONSE_CHARS: usize = 12_000;
+const MAX_TRACKED_CLAUDE_SESSIONS: usize = 64;
+const STOPPED_SESSION_RETENTION_MS: u64 = 6 * 60 * 60 * 1_000;
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ClaudeSession {
     #[serde(rename = "sessionId")]
@@ -6863,6 +6869,183 @@ pub struct ClaudeSession {
     /// share the same workspace root.
     #[serde(skip)]
     pub cursor_native_handle: Option<String>,
+}
+
+/// Keep hook payloads useful for the UI without retaining arbitrarily large
+/// prompts, tool JSON, or assistant responses for the lifetime of the app.
+fn bounded_session_text(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let mut result: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        result.push('…');
+    }
+    result
+}
+
+fn compact_stopped_session(session: &mut ClaudeSession) {
+    session.tool = None;
+    session.tool_input = None;
+    session.permission_suggestions = None;
+    session.pending_agents = 0;
+    session.is_processing = false;
+}
+
+/// Remove old stopped sessions and cap the in-memory history. Active sessions
+/// are never evicted, even if an unusual workload exceeds the history cap.
+fn prune_claude_sessions(
+    sessions: &mut std::collections::HashMap<String, ClaudeSession>,
+    now_ms: u64,
+) {
+    for session in sessions.values_mut() {
+        if session.status == "stopped" {
+            compact_stopped_session(session);
+        }
+    }
+
+    sessions.retain(|_, session| {
+        session.status != "stopped"
+            || now_ms.saturating_sub(session.updated_at) <= STOPPED_SESSION_RETENTION_MS
+    });
+
+    let excess = sessions.len().saturating_sub(MAX_TRACKED_CLAUDE_SESSIONS);
+    if excess == 0 {
+        return;
+    }
+
+    let mut stopped: Vec<(String, u64)> = sessions
+        .iter()
+        .filter(|(_, session)| session.status == "stopped")
+        .map(|(id, session)| (id.clone(), session.updated_at))
+        .collect();
+    stopped.sort_by_key(|(_, updated_at)| *updated_at);
+    for (id, _) in stopped.into_iter().take(excess) {
+        sessions.remove(&id);
+    }
+}
+
+fn sort_and_limit_claude_session_list(list: &mut Vec<ClaudeSession>) {
+    list.sort_by(|a, b| {
+        let a_active = a.status != "stopped";
+        let b_active = b.status != "stopped";
+        b_active
+            .cmp(&a_active)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    let active_count = list.iter().filter(|session| session.status != "stopped").count();
+    list.truncate(MAX_TRACKED_CLAUDE_SESSIONS.max(active_count));
+}
+
+#[cfg(test)]
+mod session_memory_guard_tests {
+    use super::*;
+
+    fn test_session(id: &str, status: &str, updated_at: u64) -> ClaudeSession {
+        ClaudeSession {
+            session_id: id.to_string(),
+            cwd: "/tmp/project".to_string(),
+            status: status.to_string(),
+            tool: Some("Shell".to_string()),
+            tool_input: Some("large input".to_string()),
+            user_prompt: Some("prompt".to_string()),
+            interactive: true,
+            updated_at,
+            is_processing: status != "stopped",
+            pid: None,
+            pending_agents: 1,
+            permission_suggestions: Some(serde_json::json!([{"type": "allow"}])),
+            last_response: Some("response".to_string()),
+            is_active_tab: false,
+            source: "codex".to_string(),
+            terminal_id: None,
+            host_terminal: None,
+            platform: None,
+            cursor_port: None,
+            cursor_workspace_root: None,
+            cursor_workspace_name: None,
+            cursor_native_handle: None,
+        }
+    }
+
+    #[test]
+    fn bounds_unicode_session_text() {
+        assert_eq!(bounded_session_text("你好世界", 2), "你好…");
+        assert_eq!(bounded_session_text("short", 20), "short");
+    }
+
+    #[test]
+    fn prunes_oldest_stopped_sessions_and_preserves_active_sessions() {
+        let mut sessions = std::collections::HashMap::new();
+        for i in 0..70 {
+            let id = format!("stopped-{i:02}");
+            sessions.insert(id.clone(), test_session(&id, "stopped", i + 1));
+        }
+        sessions.insert(
+            "active".to_string(),
+            test_session("active", "processing", 1),
+        );
+
+        prune_claude_sessions(&mut sessions, 1_000);
+
+        assert_eq!(sessions.len(), MAX_TRACKED_CLAUDE_SESSIONS);
+        assert!(sessions.contains_key("active"));
+        assert!(!sessions.contains_key("stopped-00"));
+        let retained = sessions.get("stopped-69").unwrap();
+        assert!(retained.tool_input.is_none());
+        assert!(retained.permission_suggestions.is_none());
+    }
+
+    #[test]
+    fn drops_stopped_sessions_past_retention_window() {
+        let mut sessions = std::collections::HashMap::from([(
+            "old".to_string(),
+            test_session("old", "stopped", 1),
+        )]);
+
+        prune_claude_sessions(&mut sessions, STOPPED_SESSION_RETENTION_MS + 2);
+
+        assert!(sessions.is_empty());
+    }
+
+    #[test]
+    fn large_history_stays_within_a_small_serialized_budget() {
+        let large_prompt = "P".repeat(128 * 1_024);
+        let large_response = "R".repeat(384 * 1_024);
+        let mut sessions = std::collections::HashMap::new();
+
+        for i in 0..200 {
+            let id = format!("large-{i:03}");
+            let mut session = test_session(&id, "stopped", i + 1);
+            session.user_prompt = Some(bounded_session_text(
+                &large_prompt,
+                MAX_SESSION_PROMPT_CHARS,
+            ));
+            session.last_response = Some(bounded_session_text(
+                &large_response,
+                MAX_SESSION_RESPONSE_CHARS,
+            ));
+            sessions.insert(id, session);
+        }
+
+        prune_claude_sessions(&mut sessions, 1_000);
+        let serialized = serde_json::to_vec(&sessions).unwrap();
+
+        assert_eq!(sessions.len(), MAX_TRACKED_CLAUDE_SESSIONS);
+        assert!(serialized.len() < 2 * 1_024 * 1_024);
+    }
+
+    #[test]
+    fn list_limit_keeps_all_active_sessions() {
+        let mut list = Vec::new();
+        for i in 0..70 {
+            list.push(test_session(&format!("active-{i}"), "processing", i));
+            list.push(test_session(&format!("stopped-{i}"), "stopped", i));
+        }
+
+        sort_and_limit_claude_session_list(&mut list);
+
+        assert_eq!(list.len(), 70);
+        assert!(list.iter().all(|session| session.status == "processing"));
+    }
 }
 
 type PendingPermissions = Arc<Mutex<HashMap<String, std::sync::mpsc::Sender<String>>>>;
@@ -7707,7 +7890,10 @@ fn start_session_file_watcher(
                         }
                         session.tool = Some(tool);
                         if !tool_input.is_empty() {
-                            session.tool_input = Some(tool_input);
+                            session.tool_input = Some(bounded_session_text(
+                                &tool_input,
+                                MAX_SESSION_TOOL_INPUT_CHARS,
+                            ));
                         }
                     } else if session.status == "waiting" {
                         session.status = "processing".to_string();
@@ -7994,7 +8180,10 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
                             session.is_processing = false;
                             session.tool = Some(tool);
                             if !tool_input.is_empty() {
-                                session.tool_input = Some(tool_input);
+                                session.tool_input = Some(bounded_session_text(
+                                    &tool_input,
+                                    MAX_SESSION_TOOL_INPUT_CHARS,
+                                ));
                             }
                             session.updated_at = now_ms;
                             continue;
@@ -8013,7 +8202,7 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
                         session.status
                     );
                     session.status = "stopped".to_string();
-                    session.pending_agents = 0;
+                    compact_stopped_session(session);
                 }
             } else {
                 // CC: PID-alive check
@@ -8021,13 +8210,14 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
                     if !is_pid_alive(pid) {
                         log::info!("[get_claude_sessions] CC pid {} dead, clearing {} for {}", pid, session.status, session.session_id);
                         session.status = "stopped".to_string();
-                        session.pending_agents = 0;
+                        compact_stopped_session(session);
                     }
                 }
                 // No pid recorded → can't verify, keep current status (CC is
                 // likely using an older hook that doesn't send pid)
             }
         }
+        prune_claude_sessions(&mut sessions, now_ms);
     }
 
     let sessions = state.sessions.lock().map_err(|e| e.to_string())?;
@@ -8166,7 +8356,7 @@ async fn get_claude_sessions(state: tauri::State<'_, ClaudeState>) -> Result<Vec
         }
     }
 
-    list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    sort_and_limit_claude_session_list(&mut list);
     Ok(list)
 }
 
@@ -13178,7 +13368,7 @@ fn process_claude_event(
         .take_while(|&end| end <= 500)
         .last()
         .unwrap_or(0);
-    log::info!("[claude_event] raw buf len={} content={}", buf.len(), &buf[..preview_end]);
+    log::debug!("[claude_event] raw buf len={} content={}", buf.len(), &buf[..preview_end]);
     // Defensive: strip a leading UTF-8 BOM (U+FEFF) plus any whitespace.
     // Cursor on Windows emits hook stdin with a BOM and the hook script may
     // forward it raw; serde_json refuses BOM with "expected value at column 1".
@@ -13517,14 +13707,22 @@ fn process_claude_event(
                         .or_else(|| serde_json::to_string(tool_input_val).ok());
                     if let Some(t) = tool_input_text {
                         if !t.is_empty() {
-                            session.tool_input = Some(t);
+                            session.tool_input = Some(bounded_session_text(
+                                &t,
+                                MAX_SESSION_TOOL_INPUT_CHARS,
+                            ));
                         }
                     }
                 }
                 if let Some(t) = event.get("userPrompt")
                     .or_else(|| event.get("prompt"))
                     .and_then(|v| v.as_str()) {
-                    if !t.is_empty() { session.user_prompt = Some(t.to_string()); }
+                    if !t.is_empty() {
+                        session.user_prompt = Some(bounded_session_text(
+                            t,
+                            MAX_SESSION_PROMPT_CHARS,
+                        ));
+                    }
                 }
                 // Store CC process PID from hook event for stale-session detection
                 if let Some(p) = event.get("pid").and_then(|v| v.as_u64()) {
@@ -13600,7 +13798,10 @@ fn process_claude_event(
                 if raw_hook_event == "afterAgentResponse" {
                     if let Some(resp) = event.get("lastResponse").and_then(|v| v.as_str()) {
                         if !resp.is_empty() {
-                            session.last_response = Some(resp.to_string());
+                            session.last_response = Some(bounded_session_text(
+                                resp,
+                                MAX_SESSION_RESPONSE_CHARS,
+                            ));
                         }
                     }
                 }
@@ -13623,7 +13824,7 @@ fn process_claude_event(
                         // on the frontend side (s.source !== 'hermes' guard).
                         let resp_from_event = event.get("lastResponse")
                             .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
+                            .map(|s| bounded_session_text(s, MAX_SESSION_RESPONSE_CHARS));
                         if resp_from_event.is_some() {
                             session.last_response = resp_from_event;
                         }
@@ -13637,7 +13838,7 @@ fn process_claude_event(
                             .or_else(|| event.get("last_assistant_message"))
                             .or_else(|| event.get("codex_last_assistant_message"))
                             .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
+                            .map(|s| bounded_session_text(s, MAX_SESSION_RESPONSE_CHARS));
                         if resp_from_event.is_some() {
                             session.last_response = resp_from_event;
                         } else if session.last_response.is_none()

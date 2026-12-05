@@ -2156,7 +2156,10 @@ export default function Mini() {
     // Track previously logged session statuses so we only emit a backend log
     // line when something actually changes — keeps oc-claw.log readable.
     const lastLoggedStatus = new Map<string, string>()
+    let pollInFlight = false
     const poll = async () => {
+      if (pollInFlight) return
+      pollInFlight = true
       try {
         const sessions = (await invoke('get_claude_sessions')) as any[]
         // Diagnostic (dev only): log the state of every claude session on
@@ -2333,11 +2336,17 @@ export default function Mini() {
         }
       } catch {
         /* ignore */
+      } finally {
+        pollInFlight = false
       }
     }
     poll()
-    const t = setInterval(poll, 2000)
-    return () => clearInterval(t)
+    const t = setInterval(poll, 5000)
+    const unlisten = listen('claude-session-update', () => poll())
+    return () => {
+      clearInterval(t)
+      unlisten.then((fn) => fn())
+    }
   }, [enableClaudeCode, enableClaudeDesktop, enableCodex, enableCursor, enableGemini, enableOpencode, enableHermes, hermesConns, appMode])
 
   // Listen for Claude/Codex/Cursor task completion → play sound
