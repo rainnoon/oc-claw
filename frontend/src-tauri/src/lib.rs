@@ -1446,7 +1446,7 @@ fn builtin_assets_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         Ok(project_root.join("public").join("assets").join("builtin"))
     } else {
         let dir = app.path().resource_dir().map(|p| p.join("assets").join("builtin")).map_err(|e| e.to_string())?;
-        log::info!("[assets] builtin_assets_dir={} exists={}", dir.display(), dir.exists());
+        log::debug!("[assets] builtin_assets_dir={} exists={}", dir.display(), dir.exists());
         Ok(dir)
     }
 }
@@ -1755,7 +1755,7 @@ async fn delete_character_gif(app: tauri::AppHandle, char_name: String, subfolde
 
 #[tauri::command]
 async fn get_agents(mode: Option<String>, url: Option<String>, token: Option<String>, ssh_host: Option<String>, ssh_user: Option<String>) -> Result<Vec<AgentInfo>, String> {
-    log::info!("[get_agents] mode={:?} ssh_host={:?}", mode, ssh_host);
+    log::debug!("[get_agents] mode={:?} ssh_host={:?}", mode, ssh_host);
     if mode.as_deref() == Some("remote") {
         let sh = ssh_host.as_deref().unwrap_or("");
         let su = ssh_user.as_deref().unwrap_or("");
@@ -1818,7 +1818,7 @@ async fn get_agents(mode: Option<String>, url: Option<String>, token: Option<Str
     {
         let home = home_dir_string();
         let agents_dir = PathBuf::from(&home).join(".openclaw").join("agents");
-        log::info!("[get_agents] local mode, agents_dir={:?}, exists={}", agents_dir, agents_dir.exists());
+        log::debug!("[get_agents] local mode, agents_dir={:?}, exists={}", agents_dir, agents_dir.exists());
 
         let entries = std::fs::read_dir(&agents_dir)
             .map_err(|e| { log::error!("[get_agents] read_dir failed: {}", e); format!("read agents dir: {}", e) })?;
@@ -1871,7 +1871,9 @@ async fn get_agents(mode: Option<String>, url: Option<String>, token: Option<Str
 
 #[tauri::command]
 async fn get_health(mode: Option<String>, url: Option<String>, token: Option<String>, ssh_host: Option<String>, ssh_user: Option<String>) -> Result<HealthResult, String> {
-    log::info!("[get_health] mode={:?} ssh_host={:?}", mode, ssh_host);
+    // This command is polled frequently while OpenClaw integration is enabled.
+    // Keep per-poll diagnostics out of release logs.
+    log::debug!("[get_health] mode={:?} ssh_host={:?}", mode, ssh_host);
     if mode.as_deref() == Some("remote") {
         let sh = ssh_host.as_deref().unwrap_or("");
         let su = ssh_user.as_deref().unwrap_or("");
@@ -1973,11 +1975,18 @@ async fn get_health(mode: Option<String>, url: Option<String>, token: Option<Str
     // state in the JSONL files is stale — the gateway was killed mid-turn and
     // never wrote a final inactive message. Force all agents to inactive.
     let gateway_alive = is_openclaw_gateway_alive();
-    log::info!("[get_health] local mode, gateway_alive={}", gateway_alive);
+    log::debug!("[get_health] local mode, gateway_alive={}", gateway_alive);
 
     let mut agents = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&agents_dir) else {
-        return Err("read agents dir".into());
+    let entries = match std::fs::read_dir(&agents_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A missing ~/.openclaw/agents directory is a normal "not configured /
+            // gateway offline" state. Returning an error makes the frontend preserve
+            // stale data and retry forever instead of entering its offline path.
+            return Ok(HealthResult { agents, gateway_alive });
+        }
+        Err(error) => return Err(format!("read agents dir: {}", error)),
     };
     for entry in entries.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()) {
         let agent_id = entry.file_name().to_string_lossy().to_string();
