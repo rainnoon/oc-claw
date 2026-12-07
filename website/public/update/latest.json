@@ -13,8 +13,8 @@
       }
     },
     "windows": {
-      "version": "1.8.7",
-      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.7/oc-claw_1.8.7_x64-setup.exe",
+      "version": "1.8.8",
+      "url": "https://github.com/rainnoon/oc-claw/releases/download/v1.8.8/oc-claw_1.8.8_x64-setup.exe",
       "notes_i18n": {
         "zh": "⚠️ 重要必升版本：旧更新通道即将停用，不升级后续存在断更及安全风险\n官网与更新服务迁移至 oc-claw.com，并新增 GitHub 官方源安全校验\n新增支持拖拽调整桌宠大小",
         "en": "⚠️ Important update required: the legacy update channel is retiring soon; staying on older versions risks missed updates and security issues\nMigrated the official website and update service to oc-claw.com with strict GitHub Release source verification\nAdded a drag handle to freely resize your desktop pet",
